@@ -34,14 +34,14 @@ fun OtpScreen(
 
     AuthScaffold(
         title = if (mode == OtpMode.SIGNUP) "Verify your email" else "Enter reset code",
-        subtitle = "We sent a 6-digit code to $email",
+        subtitle = "We sent a verification code to $email",
         errorMessage = state.errorMessage,
         infoMessage = state.infoMessage
     ) {
         AuthTextField(
             value = code,
-            onValueChange = { input -> code = input.filter { it.isDigit() }.take(6) },
-            label = "6-digit code",
+            onValueChange = { input -> code = input.filter { it.isDigit() }.take(8) },
+            label = "Verification code",
             keyboardType = KeyboardType.Number
         )
         Spacer(modifier = Modifier.height(24.dp))

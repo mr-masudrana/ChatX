@@ -1,0 +1,13 @@
+package com.chatx.app.data.profile
+
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+
+@Serializable
+data class Profile(
+    val id: String,
+    val username: String? = null,
+    @SerialName("display_name") val displayName: String = "",
+    val bio: String = "",
+    @SerialName("avatar_url") val avatarUrl: String? = null
+)
