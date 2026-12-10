@@ -46,8 +46,9 @@ class ChatViewModel @Inject constructor(
             try {
                 val conversationId = repository.getOrCreateConversation(otherUserId)
                 setState { it.copy(conversationId = conversationId) }
-                loadMessages(conversationId)
+                // Listen first, then load. A message inserted during the load is not missed.
                 observeLive(conversationId)
+                loadMessages(conversationId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -70,7 +71,7 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    /** Adds a message only once, because both realtime and the sender's reload can deliver it. */
+    /** Adds a message only once, because both realtime and the reload can deliver it. */
     private fun addMessage(message: Message) {
         setState { state ->
             if (state.messages.any { it.id == message.id }) {
@@ -83,8 +84,13 @@ class ChatViewModel @Inject constructor(
 
     private suspend fun loadMessages(conversationId: String) {
         try {
-            val messages = repository.loadMessages(conversationId)
-            setState { it.copy(isLoading = false, messages = messages) }
+            val fetched = repository.loadMessages(conversationId)
+            val fetchedIds = fetched.map { it.id }.toSet()
+            setState { state ->
+                // Keep messages that realtime delivered while the load was running
+                val extra = state.messages.filter { it.id !in fetchedIds }
+                state.copy(isLoading = false, messages = fetched + extra)
+            }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {

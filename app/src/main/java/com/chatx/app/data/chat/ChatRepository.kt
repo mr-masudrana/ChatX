@@ -9,13 +9,13 @@ import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.realtime
-import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.emitAll
-import kotlinx.coroutines.flow.filter
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.flow.channelFlow
+import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
@@ -69,22 +69,30 @@ class ChatRepository @Inject constructor(
 
     /**
      * Emits messages inserted into the given conversation.
-     * The channel is subscribed while collecting and removed when collection stops.
+     * Collection starts before subscribing, so no insert event is missed.
+     * The channel is unsubscribed when the flow is cancelled.
      */
-    fun observeNewMessages(conversationId: String): Flow<Message> = flow {
+    fun observeNewMessages(conversationId: String): Flow<Message> = channelFlow {
         val channel = client.realtime.channel("messages-$conversationId")
         val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
             table = "messages"
         }
+
+        // UNDISPATCHED: the listener is registered right away, before subscribe() runs
+        val collector = launch(start = CoroutineStart.UNDISPATCHED) {
+            inserts.collect { action ->
+                val message = Json.decodeFromJsonElement(Message.serializer(), action.record)
+                if (message.conversationId == conversationId) {
+                    send(message)
+                }
+            }
+        }
+
         channel.subscribe()
-        try {
-            emitAll(
-                inserts
-                    .map { Json.decodeFromJsonElement(Message.serializer(), it.record) }
-                    .filter { it.conversationId == conversationId }
-            )
-        } finally {
-            withContext(NonCancellable) {
+
+        awaitClose {
+            collector.cancel()
+            CoroutineScope(Dispatchers.IO).launch {
                 channel.unsubscribe()
             }
         }
