@@ -7,7 +7,10 @@ import androidx.compose.material3.NavigationBar
 import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.navigation.NavType
+import androidx.navigation.navArgument
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.navigation.NavDestination.Companion.hierarchy
@@ -18,6 +21,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.chatx.app.ui.screens.calls.CallsScreen
 import com.chatx.app.ui.screens.channels.ChannelsScreen
+import com.chatx.app.ui.screens.chat.ChatScreen
 import com.chatx.app.ui.screens.chats.ChatsScreen
 import com.chatx.app.ui.screens.groups.GroupsScreen
 import com.chatx.app.ui.screens.settings.SettingsScreen
@@ -59,7 +63,25 @@ fun ChatXNavHost() {
             startDestination = BottomNavItem.Chats.route,
             modifier = Modifier.padding(innerPadding)
         ) {
-            composable(BottomNavItem.Chats.route) { ChatsScreen() }
+            composable(BottomNavItem.Chats.route) {
+                ChatsScreen(
+                    onOpenChat = { userId, name ->
+                        navController.navigate("chat/$userId/${Uri.encode(name)}")
+                    }
+                )
+            }
+            composable(
+                route = "chat/{userId}/{name}",
+                arguments = listOf(
+                    navArgument("userId") { type = NavType.StringType },
+                    navArgument("name") { type = NavType.StringType }
+                )
+            ) { entry ->
+                ChatScreen(
+                    title = entry.arguments?.getString("name").orEmpty(),
+                    onBack = { navController.popBackStack() }
+                )
+            }
             composable(BottomNavItem.Groups.route) { GroupsScreen() }
             composable(BottomNavItem.Channels.route) { ChannelsScreen() }
             composable(BottomNavItem.Calls.route) { CallsScreen() }

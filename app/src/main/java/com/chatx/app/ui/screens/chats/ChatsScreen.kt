@@ -1,6 +1,7 @@
 package com.chatx.app.ui.screens.chats
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -31,6 +32,7 @@ import com.chatx.app.ui.components.AuthTextField
 @Composable
 fun ChatsScreen(
     modifier: Modifier = Modifier,
+    onOpenChat: (userId: String, name: String) -> Unit = { _, _ -> },
     viewModel: ChatsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -96,7 +98,9 @@ fun ChatsScreen(
 
             else -> LazyColumn(modifier = Modifier.weight(1f)) {
                 items(state.results, key = { it.id }) { profile ->
-                    ProfileRow(profile)
+                    ProfileRow(profile) {
+                        onOpenChat(profile.id, profile.displayName.ifBlank { profile.username.orEmpty() })
+                    }
                 }
             }
         }
@@ -104,11 +108,12 @@ fun ChatsScreen(
 }
 
 @Composable
-private fun ProfileRow(profile: Profile) {
+private fun ProfileRow(profile: Profile, onClick: () -> Unit) {
     val title = profile.displayName.ifBlank { profile.username.orEmpty() }
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .clickable(onClick = onClick)
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
