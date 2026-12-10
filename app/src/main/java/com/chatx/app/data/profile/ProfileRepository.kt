@@ -3,8 +3,6 @@ package com.chatx.app.data.profile
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
-import io.github.jan.supabase.postgrest.result.decodeList
-import io.github.jan.supabase.postgrest.result.decodeSingle
 import javax.inject.Inject
 import javax.inject.Singleton
 
