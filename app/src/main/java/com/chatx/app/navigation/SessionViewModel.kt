@@ -18,7 +18,7 @@ class SessionViewModel @Inject constructor(
     val sessionStatus: StateFlow<SessionStatus> = repository.sessionStatus.stateIn(
         scope = viewModelScope,
         started = SharingStarted.Eagerly,
-        initialValue = SessionStatus.LoadingFromStorage
+        initialValue = SessionStatus.Initializing
     )
 
     val recoveryInProgress: StateFlow<Boolean> = repository.recoveryInProgress

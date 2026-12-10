@@ -20,7 +20,7 @@ fun ChatXRoot(viewModel: SessionViewModel = hiltViewModel()) {
     val recovery by viewModel.recoveryInProgress.collectAsState()
 
     when {
-        status is SessionStatus.LoadingFromStorage -> Box(
+        status is SessionStatus.Initializing -> Box(
             modifier = Modifier.fillMaxSize(),
             contentAlignment = Alignment.Center
         ) {
