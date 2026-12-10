@@ -19,6 +19,7 @@ import kotlinx.coroutines.launch
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -69,16 +70,18 @@ class ChatRepository @Inject constructor(
 
     /**
      * Emits messages inserted into the given conversation.
-     * Collection starts before subscribing, so no insert event is missed.
-     * The channel is unsubscribed when the flow is cancelled.
+     *
+     * - Each subscription uses a unique channel name, so reopening a chat never reuses a stale channel.
+     * - The listener is registered before subscribing, so no insert is missed.
+     * - If the subscription fails, the flow fails with that error, so the UI can show it.
      */
     fun observeNewMessages(conversationId: String): Flow<Message> = channelFlow {
-        val channel = client.realtime.channel("messages-$conversationId")
+        val topic = "messages-$conversationId-${UUID.randomUUID()}"
+        val channel = client.realtime.channel(topic)
         val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
             table = "messages"
         }
 
-        // UNDISPATCHED: the listener is registered right away, before subscribe() runs
         val collector = launch(start = CoroutineStart.UNDISPATCHED) {
             inserts.collect { action ->
                 val message = Json.decodeFromJsonElement(Message.serializer(), action.record)
@@ -88,7 +91,12 @@ class ChatRepository @Inject constructor(
             }
         }
 
-        channel.subscribe()
+        try {
+            channel.subscribe(blockUntilSubscribed = true)
+        } catch (e: Throwable) {
+            collector.cancel()
+            throw e
+        }
 
         awaitClose {
             collector.cancel()
