@@ -47,6 +47,7 @@ class ChatViewModel @Inject constructor(
                 val conversationId = repository.getOrCreateConversation(otherUserId)
                 setState { it.copy(conversationId = conversationId) }
                 loadMessages(conversationId)
+                observeLive(conversationId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -55,9 +56,29 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    fun refresh() {
-        val conversationId = uiState.value.conversationId ?: return
-        viewModelScope.launch { loadMessages(conversationId) }
+    private fun observeLive(conversationId: String) {
+        viewModelScope.launch {
+            try {
+                repository.observeNewMessages(conversationId).collect { message ->
+                    addMessage(message)
+                }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                setState { it.copy(errorMessage = "Live updates are unavailable. Reopen the chat to refresh.") }
+            }
+        }
+    }
+
+    /** Adds a message only once, because both realtime and the sender's reload can deliver it. */
+    private fun addMessage(message: Message) {
+        setState { state ->
+            if (state.messages.any { it.id == message.id }) {
+                state
+            } else {
+                state.copy(messages = state.messages + message)
+            }
+        }
     }
 
     private suspend fun loadMessages(conversationId: String) {
@@ -84,6 +105,7 @@ class ChatViewModel @Inject constructor(
             try {
                 repository.sendMessage(conversationId, text)
                 setState { it.copy(isSending = false, draft = "") }
+                // Reload as a fallback in case realtime is slow. Duplicates are avoided by id.
                 loadMessages(conversationId)
             } catch (e: CancellationException) {
                 throw e

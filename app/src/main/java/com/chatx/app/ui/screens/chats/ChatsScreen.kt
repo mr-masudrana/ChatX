@@ -4,6 +4,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.ColumnScope
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -19,13 +20,19 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import com.chatx.app.data.chat.ConversationSummary
+import com.chatx.app.data.chat.title
 import com.chatx.app.data.profile.Profile
 import com.chatx.app.ui.components.AuthTextField
 
@@ -36,6 +43,16 @@ fun ChatsScreen(
     viewModel: ChatsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
+
+    // Reload the chat list when returning from a chat screen
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            if (event == Lifecycle.Event.ON_RESUME) viewModel.loadConversations()
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
 
     Column(
         modifier = modifier
@@ -59,37 +76,20 @@ fun ChatsScreen(
         }
 
         when {
-            state.query.length < MIN_SEARCH_LENGTH -> Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    text = "No chats yet.\nSearch a username above to find people.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
-            }
+            state.query.length >= MIN_SEARCH_LENGTH -> SearchSection(
+                isSearching = state.isSearching,
+                query = state.query,
+                results = state.results,
+                onOpenChat = onOpenChat
+            )
 
-            state.isLoading -> Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
+            state.isLoadingConversations && state.conversations.isEmpty() -> CenteredPanel {
                 CircularProgressIndicator()
             }
 
-            state.results.isEmpty() -> Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
+            state.conversations.isEmpty() -> CenteredPanel {
                 Text(
-                    text = "No users found for \"${state.query}\".",
+                    text = "No chats yet.\nSearch a username above to start a conversation.",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center
@@ -97,10 +97,13 @@ fun ChatsScreen(
             }
 
             else -> LazyColumn(modifier = Modifier.weight(1f)) {
-                items(state.results, key = { it.id }) { profile ->
-                    ProfileRow(profile) {
-                        onOpenChat(profile.id, profile.displayName.ifBlank { profile.username.orEmpty() })
-                    }
+                items(state.conversations, key = { it.conversationId }) { conversation ->
+                    PersonRow(
+                        title = conversation.title,
+                        subtitle = conversation.lastBody?.take(60)
+                            ?: "@${conversation.otherUsername.orEmpty()}",
+                        onClick = { onOpenChat(conversation.otherUserId, conversation.title) }
+                    )
                 }
             }
         }
@@ -108,8 +111,51 @@ fun ChatsScreen(
 }
 
 @Composable
-private fun ProfileRow(profile: Profile, onClick: () -> Unit) {
-    val title = profile.displayName.ifBlank { profile.username.orEmpty() }
+private fun ColumnScope.SearchSection(
+    isSearching: Boolean,
+    query: String,
+    results: List<Profile>,
+    onOpenChat: (userId: String, name: String) -> Unit
+) {
+    when {
+        isSearching -> CenteredPanel { CircularProgressIndicator() }
+
+        results.isEmpty() -> CenteredPanel {
+            Text(
+                text = "No users found for \"$query\".",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        }
+
+        else -> LazyColumn(modifier = Modifier.weight(1f)) {
+            items(results, key = { it.id }) { profile ->
+                val title = profile.displayName.ifBlank { "@${profile.username.orEmpty()}" }
+                PersonRow(
+                    title = title,
+                    subtitle = "@${profile.username.orEmpty()}",
+                    onClick = { onOpenChat(profile.id, title) }
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun ColumnScope.CenteredPanel(content: @Composable () -> Unit) {
+    Box(
+        modifier = Modifier
+            .fillMaxWidth()
+            .weight(1f),
+        contentAlignment = Alignment.Center
+    ) {
+        content()
+    }
+}
+
+@Composable
+private fun PersonRow(title: String, subtitle: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -125,7 +171,7 @@ private fun ProfileRow(profile: Profile, onClick: () -> Unit) {
             contentAlignment = Alignment.Center
         ) {
             Text(
-                text = title.take(1).uppercase(),
+                text = title.trimStart('@').take(1).uppercase(),
                 style = MaterialTheme.typography.titleMedium,
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
@@ -137,7 +183,7 @@ private fun ProfileRow(profile: Profile, onClick: () -> Unit) {
                 color = MaterialTheme.colorScheme.onSurface
             )
             Text(
-                text = "@${profile.username.orEmpty()}",
+                text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
