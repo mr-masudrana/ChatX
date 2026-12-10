@@ -15,7 +15,6 @@ const val MAX_MESSAGE_LENGTH = 4000
 data class ChatUiState(
     val isLoading: Boolean = true,
     val isSending: Boolean = false,
-    val isLive: Boolean = false,
     val currentUserId: String? = null,
     val conversationId: String? = null,
     val messages: List<Message> = emptyList(),
@@ -47,8 +46,8 @@ class ChatViewModel @Inject constructor(
             try {
                 val conversationId = repository.getOrCreateConversation(otherUserId)
                 setState { it.copy(conversationId = conversationId) }
-                observeLive(conversationId)
                 loadMessages(conversationId)
+                observeLive(conversationId)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -57,28 +56,21 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    /** Realtime listener: adds new messages as soon as they are inserted. */
     private fun observeLive(conversationId: String) {
         viewModelScope.launch {
             try {
                 repository.observeNewMessages(conversationId).collect { message ->
-                    setState { it.copy(isLive = true) }
                     addMessage(message)
                 }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setState {
-                    it.copy(
-                        isLive = false,
-                        errorMessage = "Realtime error: ${e.javaClass.simpleName}: ${e.message}"
-                    )
-                }
+                setState { it.copy(errorMessage = "Live updates are unavailable. Reopen the chat to refresh.") }
             }
         }
     }
 
-    /** Adds a message only once, because realtime and the reload can both deliver it. */
+    /** Adds a message only once, because both realtime and the sender's reload can deliver it. */
     private fun addMessage(message: Message) {
         setState { state ->
             if (state.messages.any { it.id == message.id }) {
@@ -91,13 +83,8 @@ class ChatViewModel @Inject constructor(
 
     private suspend fun loadMessages(conversationId: String) {
         try {
-            val fetched = repository.loadMessages(conversationId)
-            val fetchedIds = fetched.map { it.id }.toSet()
-            setState { state ->
-                // Keep messages that realtime delivered while the fetch was running
-                val extra = state.messages.filter { it.id !in fetchedIds }
-                state.copy(isLoading = false, messages = fetched + extra)
-            }
+            val messages = repository.loadMessages(conversationId)
+            setState { it.copy(isLoading = false, messages = messages) }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
@@ -118,7 +105,7 @@ class ChatViewModel @Inject constructor(
             try {
                 repository.sendMessage(conversationId, text)
                 setState { it.copy(isSending = false, draft = "") }
-                // One reload after sending, so your own message appears even if realtime is slow.
+                // Reload as a fallback in case realtime is slow. Duplicates are avoided by id.
                 loadMessages(conversationId)
             } catch (e: CancellationException) {
                 throw e
