@@ -21,6 +21,8 @@ import com.chatx.app.ui.components.AuthTextField
 import com.chatx.app.ui.components.MIN_PASSWORD_LENGTH
 import com.chatx.app.ui.components.isValidEmail
 
+private const val MAX_NAME_LENGTH = 50
+
 @Composable
 fun SignUpScreen(
     onCodeSent: (email: String) -> Unit,
@@ -28,15 +30,22 @@ fun SignUpScreen(
     viewModel: AuthViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
+    var name by rememberSaveable { mutableStateOf("") }
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
     var localError by remember { mutableStateOf<String?>(null) }
 
     AuthScaffold(
         title = "Create account",
-        subtitle = "Enter your email and a password. We will send a code to verify your email.",
+        subtitle = "Enter your name, email and a password. We will send a code to verify your email.",
         errorMessage = localError ?: state.errorMessage
     ) {
+        AuthTextField(
+            value = name,
+            onValueChange = { name = it.take(MAX_NAME_LENGTH) },
+            label = "Full name"
+        )
+        Spacer(modifier = Modifier.height(12.dp))
         AuthTextField(
             value = email,
             onValueChange = { email = it },
@@ -54,15 +63,17 @@ fun SignUpScreen(
         AuthButton(
             text = "Create account",
             onClick = {
+                val cleanName = name.trim()
                 val cleanEmail = email.trim()
                 localError = when {
+                    cleanName.isEmpty() -> "Please enter your name."
                     !isValidEmail(cleanEmail) -> "Please enter a valid email address."
                     password.length < MIN_PASSWORD_LENGTH ->
                         "Password must be at least $MIN_PASSWORD_LENGTH characters."
                     else -> null
                 }
                 if (localError == null) {
-                    viewModel.signUp(cleanEmail, password) {
+                    viewModel.signUp(cleanEmail, password, cleanName) {
                         onCodeSent(cleanEmail)
                     }
                 }

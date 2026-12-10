@@ -9,6 +9,8 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -28,10 +30,14 @@ class AuthRepository @Inject constructor(
 
     val sessionStatus: Flow<SessionStatus> get() = auth.sessionStatus
 
-    suspend fun signUp(email: String, password: String) {
+    suspend fun signUp(email: String, password: String, displayName: String) {
         auth.signUpWith(Email) {
             this.email = email
             this.password = password
+            // Stored in the user's auth metadata. A profile table will read it later.
+            data = buildJsonObject {
+                put("display_name", displayName)
+            }
         }
     }
 

@@ -21,8 +21,8 @@ class AuthViewModel @Inject constructor(
     private val repository: AuthRepository
 ) : BaseViewModel<AuthUiState>(AuthUiState()) {
 
-    fun signUp(email: String, password: String, onSuccess: () -> Unit) =
-        runAction(onSuccess) { repository.signUp(email, password) }
+    fun signUp(email: String, password: String, displayName: String, onSuccess: () -> Unit) =
+        runAction(onSuccess) { repository.signUp(email, password, displayName) }
 
     fun login(email: String, password: String) =
         runAction { repository.login(email, password) }
