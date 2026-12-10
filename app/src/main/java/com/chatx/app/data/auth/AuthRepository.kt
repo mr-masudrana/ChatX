@@ -36,6 +36,8 @@ class AuthRepository @Inject constructor(
     }
 
     suspend fun login(email: String, password: String) {
+        // A normal login must never be treated as a password-reset session.
+        _recoveryInProgress.value = false
         auth.signInWith(Email) {
             this.email = email
             this.password = password
@@ -73,5 +75,6 @@ class AuthRepository @Inject constructor(
 
     suspend fun signOut() {
         auth.signOut()
+        _recoveryInProgress.value = false
     }
 }

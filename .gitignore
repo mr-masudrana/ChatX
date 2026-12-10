@@ -13,3 +13,9 @@ captures/
 *.keystore
 keystore.properties
 secrets.properties
+
+# Environment files with real values (never commit these)
+.env
+.env.local
+.env.*.local
+!.env.example

@@ -49,7 +49,8 @@ class AuthViewModel @Inject constructor(
             }
         }
 
-    fun signOut() = runAction { repository.signOut() }
+    fun signOut(onSuccess: () -> Unit = {}) =
+        runAction(onSuccess) { repository.signOut() }
 
     private fun runAction(
         onSuccess: () -> Unit = {},

@@ -70,7 +70,13 @@ fun AuthNavHost() {
         }
 
         composable("new_password") {
-            NewPasswordScreen()
+            NewPasswordScreen(
+                onCancelled = {
+                    navController.navigate("login") {
+                        popUpTo("login") { inclusive = true }
+                    }
+                }
+            )
         }
     }
 }

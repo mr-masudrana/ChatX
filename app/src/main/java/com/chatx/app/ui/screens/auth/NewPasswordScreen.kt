@@ -3,6 +3,7 @@ package com.chatx.app.ui.screens.auth
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -16,9 +17,13 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.chatx.app.ui.components.AuthButton
 import com.chatx.app.ui.components.AuthScaffold
 import com.chatx.app.ui.components.AuthTextField
+import com.chatx.app.ui.components.MIN_PASSWORD_LENGTH
 
 @Composable
-fun NewPasswordScreen(viewModel: AuthViewModel = hiltViewModel()) {
+fun NewPasswordScreen(
+    onCancelled: () -> Unit,
+    viewModel: AuthViewModel = hiltViewModel()
+) {
     val state by viewModel.uiState.collectAsState()
     var password by rememberSaveable { mutableStateOf("") }
     var confirm by rememberSaveable { mutableStateOf("") }
@@ -32,7 +37,7 @@ fun NewPasswordScreen(viewModel: AuthViewModel = hiltViewModel()) {
         AuthTextField(
             value = password,
             onValueChange = { password = it },
-            label = "New password (at least 6 characters)",
+            label = "New password (at least $MIN_PASSWORD_LENGTH characters)",
             isPassword = true
         )
         Spacer(modifier = Modifier.height(12.dp))
@@ -47,7 +52,8 @@ fun NewPasswordScreen(viewModel: AuthViewModel = hiltViewModel()) {
             text = "Save password",
             onClick = {
                 localError = when {
-                    password.length < 6 -> "Password must be at least 6 characters."
+                    password.length < MIN_PASSWORD_LENGTH ->
+                        "Password must be at least $MIN_PASSWORD_LENGTH characters."
                     password != confirm -> "Passwords do not match."
                     else -> null
                 }
@@ -57,5 +63,8 @@ fun NewPasswordScreen(viewModel: AuthViewModel = hiltViewModel()) {
             },
             isLoading = state.isLoading
         )
+        TextButton(onClick = { viewModel.signOut(onSuccess = onCancelled) }) {
+            Text("Cancel")
+        }
     }
 }

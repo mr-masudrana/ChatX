@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -17,6 +18,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.chatx.app.ui.components.AuthButton
 import com.chatx.app.ui.components.AuthScaffold
 import com.chatx.app.ui.components.AuthTextField
+import com.chatx.app.ui.components.isValidEmail
 
 @Composable
 fun ForgotPasswordScreen(
@@ -26,11 +28,12 @@ fun ForgotPasswordScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     var email by rememberSaveable { mutableStateOf("") }
+    var localError by remember { mutableStateOf<String?>(null) }
 
     AuthScaffold(
         title = "Forgot password",
         subtitle = "Enter your email. We will send a code to reset your password.",
-        errorMessage = state.errorMessage
+        errorMessage = localError ?: state.errorMessage
     ) {
         AuthTextField(
             value = email,
@@ -42,8 +45,13 @@ fun ForgotPasswordScreen(
         AuthButton(
             text = "Send code",
             onClick = {
-                viewModel.requestPasswordReset(email.trim()) {
-                    onCodeSent(email.trim())
+                val cleanEmail = email.trim()
+                localError = if (isValidEmail(cleanEmail)) null
+                else "Please enter a valid email address."
+                if (localError == null) {
+                    viewModel.requestPasswordReset(cleanEmail) {
+                        onCodeSent(cleanEmail)
+                    }
                 }
             },
             isLoading = state.isLoading

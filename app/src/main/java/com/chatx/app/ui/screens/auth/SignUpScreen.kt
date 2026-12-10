@@ -8,6 +8,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -17,6 +18,8 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import com.chatx.app.ui.components.AuthButton
 import com.chatx.app.ui.components.AuthScaffold
 import com.chatx.app.ui.components.AuthTextField
+import com.chatx.app.ui.components.MIN_PASSWORD_LENGTH
+import com.chatx.app.ui.components.isValidEmail
 
 @Composable
 fun SignUpScreen(
@@ -27,11 +30,12 @@ fun SignUpScreen(
     val state by viewModel.uiState.collectAsState()
     var email by rememberSaveable { mutableStateOf("") }
     var password by rememberSaveable { mutableStateOf("") }
+    var localError by remember { mutableStateOf<String?>(null) }
 
     AuthScaffold(
         title = "Create account",
         subtitle = "Enter your email and a password. We will send a code to verify your email.",
-        errorMessage = state.errorMessage
+        errorMessage = localError ?: state.errorMessage
     ) {
         AuthTextField(
             value = email,
@@ -43,15 +47,24 @@ fun SignUpScreen(
         AuthTextField(
             value = password,
             onValueChange = { password = it },
-            label = "Password (at least 6 characters)",
+            label = "Password (at least $MIN_PASSWORD_LENGTH characters)",
             isPassword = true
         )
         Spacer(modifier = Modifier.height(24.dp))
         AuthButton(
             text = "Create account",
             onClick = {
-                viewModel.signUp(email.trim(), password) {
-                    onCodeSent(email.trim())
+                val cleanEmail = email.trim()
+                localError = when {
+                    !isValidEmail(cleanEmail) -> "Please enter a valid email address."
+                    password.length < MIN_PASSWORD_LENGTH ->
+                        "Password must be at least $MIN_PASSWORD_LENGTH characters."
+                    else -> null
+                }
+                if (localError == null) {
+                    viewModel.signUp(cleanEmail, password) {
+                        onCodeSent(cleanEmail)
+                    }
                 }
             },
             isLoading = state.isLoading
