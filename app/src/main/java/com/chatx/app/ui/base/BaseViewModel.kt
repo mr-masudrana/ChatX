@@ -1,5 +1,6 @@
 package com.chatx.app.ui.base
 
+import android.util.Log
 import androidx.lifecycle.ViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -17,5 +18,14 @@ abstract class BaseViewModel<S>(initialState: S) : ViewModel() {
 
     protected fun setState(reducer: (S) -> S) {
         _uiState.update(reducer)
+    }
+
+    /**
+     * Returns a user-friendly message for [error]. Only the exception type is logged:
+     * server messages can contain row data, and message content must never reach logs.
+     */
+    protected fun userMessage(error: Throwable, fallback: String): String {
+        Log.w(javaClass.simpleName, "Request failed: ${error::class.simpleName}")
+        return error.toUserMessage(fallback)
     }
 }

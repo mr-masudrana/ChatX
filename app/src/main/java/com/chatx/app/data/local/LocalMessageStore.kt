@@ -1,0 +1,52 @@
+package com.chatx.app.data.local
+
+import com.chatx.app.data.chat.Message
+import dagger.Lazy
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.emitAll
+import kotlinx.coroutines.flow.flow
+import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import javax.inject.Inject
+import javax.inject.Singleton
+
+/**
+ * The only way the app reads or writes on-device history.
+ * The database is created lazily on an IO thread, so Keystore and SQLCipher setup never block the UI.
+ */
+@Singleton
+class LocalMessageStore @Inject constructor(
+    private val database: Lazy<ChatDatabase>
+) {
+    private fun dao(): LocalMessageDao = database.get().messageDao()
+
+    suspend fun saveAll(ownerId: String, messages: List<Message>) {
+        if (messages.isEmpty()) return
+        withContext(Dispatchers.IO) { dao().insertAll(messages.map { it.toLocal(ownerId) }) }
+    }
+
+    suspend fun save(ownerId: String, message: Message) = saveAll(ownerId, listOf(message))
+
+    fun observeLatest(ownerId: String, conversationId: String, limit: Int): Flow<List<Message>> =
+        flow { emitAll(dao().observeLatest(ownerId, conversationId, limit)) }
+            .map { rows -> rows.map { it.toMessage() } }
+            .flowOn(Dispatchers.IO)
+
+    fun observeCount(ownerId: String, conversationId: String): Flow<Int> =
+        flow { emitAll(dao().observeCount(ownerId, conversationId)) }.flowOn(Dispatchers.IO)
+
+    suspend fun count(ownerId: String, conversationId: String): Int =
+        withContext(Dispatchers.IO) { dao().count(ownerId, conversationId) }
+
+    suspend fun oldestCreatedAt(ownerId: String, conversationId: String): String? =
+        withContext(Dispatchers.IO) { dao().oldestCreatedAt(ownerId, conversationId) }
+
+    suspend fun syncedUpTo(ownerId: String, conversationId: String): String? =
+        withContext(Dispatchers.IO) { dao().syncedUpTo(ownerId, conversationId) }
+
+    suspend fun markSynced(ownerId: String, conversationId: String, upTo: String) {
+        withContext(Dispatchers.IO) { dao().setSyncState(SyncState(ownerId, conversationId, upTo)) }
+    }
+}

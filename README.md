@@ -10,44 +10,44 @@ ChatX হলো একটি modern, secure messaging ও communication Android 
 
 ## বর্তমান অবস্থা
 
-### ✅ সম্পন্ন (যাচাই করা হয়েছে)
+### ✅ কোড লেখা সম্পন্ন (v0.8.0)
 
 **Phase 1: Project Foundation**
-- Android project setup, Gradle, GitHub Actions দিয়ে debug APK build
-- Material 3 theme (light ও dark mode), typography, rounded shapes
-- Bottom navigation: Chats, Groups, Channels, Calls, Settings
-- Hilt dependency injection (`ChatXApp`, `@AndroidEntryPoint`, `@HiltViewModel`)
-- Base ViewModel (`BaseViewModel`) এবং প্রথম ViewModel (`ChatsViewModel`)
-- Chats tab সফলভাবে কাজ করছে
-
-### 🟡 চলমান (কোড লেখা হয়েছে, পরীক্ষা বাকি)
+- Android project setup, Gradle (version catalog), GitHub Actions-এ unit test ও debug APK build
+- Material 3 theme (light/dark), bottom navigation, Hilt DI, `BaseViewModel`
 
 **Phase 2: Authentication ও Profiles**
-- Supabase project তৈরি ও Kotlin client যোগ
-- GitHub Secrets দিয়ে build-time configuration
-- Email + password দিয়ে sign up, email OTP verification, login, logout
-- Forgot password (OTP দিয়ে reset)
-- Session অনুযায়ী routing (login থাকলে main app, না থাকলে auth flow)
-- Custom SMTP: Brevo (এই মুহূর্তে Brevo সার্ভিসে সমস্যা থাকায় পরীক্ষা স্থগিত)
-- INTERNET permission যোগ করা হয়েছে, তবে সফল sign up এখনো নিশ্চিত হয়নি
+- Email + password sign up, email OTP verification, login, logout, forgot password (OTP)
+- Session অনুযায়ী routing; session **EncryptedSharedPreferences**-এ (Android Keystore) সংরক্ষিত
+- Profile (display name, bio) ও unique `@username` (validation সহ)
+- Username search: database function `search_profiles` দিয়ে (prefix, ৩–২০ অক্ষর, সর্বোচ্চ ২০ ফলাফল)
+- RLS: নিজের ও chat-partner-এর profile ছাড়া অন্যের profile সরাসরি পড়া যায় না
+
+**Phase 3: Personal Messaging (১-টু-১)**
+- Conversation তৈরি/খোঁজা (race-free), realtime messaging (server-side filter সহ)
+- Subscribe আগে, history load পরে, ফলে মাঝখানে মেসেজ হারায় না
+- নতুন ২০০-র বদলে সর্বশেষ ৫০টি মেসেজ, "Load older messages" দিয়ে পেছনের মেসেজ
+- **On-device history (Room + SQLCipher):** চ্যাট খুললেই সংরক্ষিত মেসেজ সাথে সাথে দেখা যায়; স্ক্রিনের মেসেজ সবসময় লোকাল DB থেকে আসে, নেটওয়ার্ক শুধু DB-তে লেখে
+- Database passphrase: random ২৫৬-বিট, Keystore-ভিত্তিক encrypted storage-এ; secure storage না পেলে history শুধু memory-তে থাকে, ফাইলে নয়
+- প্রতি কনভার্সেশনে sync cursor: অ্যাপ বন্ধ থাকলেও ফিরে এসে মাঝখানের মেসেজ ক্রমান্বয়ে নামে, history-তে ফাঁক পড়ে না
+- প্রতিটি লোকাল সারি নির্দিষ্ট অ্যাকাউন্টের (`ownerId`), একই ফোনে অন্য অ্যাকাউন্ট দেখতে পায় না
+- Optimistic send: পাঠানোর সাথে সাথেই মেসেজ দেখা যায় ("Sending…"), ব্যর্থ হলে Retry/Delete
+- Chat list খোলা অবস্থায় নতুন মেসেজে realtime আপডেট, স্ক্রিনে ফিরলেও refresh
+- ব্যবহারকারীকে raw server error নয়, পরিষ্কার বার্তা দেখানো হয়
+
+### 🟡 পরীক্ষা বাকি
+- আসল Supabase project-এ পুরো flow (sign up → OTP → chat) এবং migration `0004` যাচাই
+- Custom SMTP (Brevo) পরীক্ষা
 
 ### ⬜ বাকি রয়েছে
 
-**Phase 2 (বাকি অংশ)**
-- User profile (display name, avatar, bio)
-- Unique `@username` ও username validation
-- User search by username
-- Row Level Security (RLS) policy ও database schema (`profiles`, `usernames`)
-
-**Phase 3: Personal Messaging**
-- Conversation management, realtime messaging
-- Local Room database, message history
+**Phase 3 (বাকি অংশ)**
 - Message actions (reply, edit, delete, forward, reactions)
 - Delivery ও read receipts
 
 **Phase 4: Media Sharing**
-- Cloudinary integration, image ও video upload
-- Document sharing, voice messages
+- Supabase Storage (private bucket `attachments`, migration `0005`), শুধু **এনক্রিপ্টেড** blob আপলোড
+- Image, video, document, audio, voice message: ডিভাইসে encrypt করে আপলোড, key যায় E2EE মেসেজের ভেতরে
 
 **Phase 5: Groups** ও **Phase 6: Channels**
 
@@ -55,8 +55,8 @@ ChatX হলো একটি modern, secure messaging ও communication Android 
 - 24-hour status, privacy controls, blocking ও reporting, two-step verification
 
 **Phase 8: Encryption ও Message Lifecycle**
-- End-to-End Encryption (E2EE), device identity, key management
-- Delivery acknowledgment ও server-side payload deletion
+- End-to-End Encryption (E2EE): Signal Protocol (libsignal), device identity, key management
+- Delivery acknowledgment ও server-side payload deletion (নিচে "Encryption ও Retention নীতি" দেখুন)
 
 **Phase 9: Calling ও SIP**
 - WebRTC signaling, STUN/TURN, voice/video call
@@ -64,6 +64,21 @@ ChatX হলো একটি modern, secure messaging ও communication Android 
 
 **Phase 10: Testing ও Release**
 - Unit ও integration test, security test, release signing, Play Store preparation
+
+---
+
+## Encryption ও Retention নীতি (সিদ্ধান্ত)
+
+লক্ষ্য: সব টেক্সট, ডকুমেন্ট, ছবি, ভিডিও, অডিও ও ভয়েস end-to-end encrypted; সার্ভারে কনটেন্ট স্থায়ীভাবে থাকবে না।
+
+- **সার্ভারে কী থাকে:** শুধু ciphertext (অপেক্ষমাণ মেসেজ ও এনক্রিপ্টেড ফাইল), অ্যাকাউন্ট, username, public key ও prekey, এবং metadata (কে কাকে কখন)।
+- **Retention:** ডেলিভারি না হলে ciphertext **সর্বোচ্চ ৩০ দিন** থাকে, তারপর স্বয়ংক্রিয়ভাবে মুছে যায়। প্রাপকের ডিভাইস লোকালি সংরক্ষণ করার পর সার্ভারের কপি **আগেই** মুছে ফেলা হয়।
+- **History:** ডিভাইসে, Room + SQLCipher (encrypted local DB)-তে। ফোন হারালে history ফেরত আসে না (পরে ঐচ্ছিক encrypted backup)।
+- **ফাইল:** Supabase Storage-এর private bucket `attachments`, পাথ `<conversation_id>/<uuid>`। ফাইল encrypt হয় ডিভাইসে random key দিয়ে; key পাঠানো হয় E2EE মেসেজের ভেতরে।
+- **সীমা:** Supabase Free plan-এ প্রতি ফাইল ৫০ MB, মোট storage ১ GB। বড় ভিডিওর জন্য পরে plan বা সংকোচন দরকার।
+- **৩০ দিনের মোছা কীভাবে হবে:** `pg_cron` দিয়ে `messages`-এর পুরনো সারি মোছা যায়। Storage-এর ফাইল কিন্তু SQL দিয়ে মুছলে আসল ফাইল থেকে যায় (শুধু metadata যায়), তাই ফাইল মুছতে হবে Storage API দিয়ে, অর্থাৎ একটি scheduled Edge Function দিয়ে। এটি লোকাল history চালু হওয়ার সাথে একসাথে যোগ হবে, কারণ এখন history সার্ভার থেকেই লোড হয় এবং আগেভাগে মুছলে ব্যবহারকারী পুরনো মেসেজ হারাবেন।
+
+**বাস্তবায়নের ক্রম:** (১) Room + SQLCipher লোকাল history → (২) libsignal দিয়ে ১-টু-১ টেক্সট E2EE + ডেলিভারির পর মোছা + ৩০ দিনের purge → (৩) এনক্রিপ্টেড মিডিয়া/ভয়েস → (৪) গ্রুপ (Sender Keys) → (৫) কল (WebRTC, signaling-only সার্ভার)।
 
 ---
 
@@ -76,10 +91,13 @@ ChatX হলো একটি modern, secure messaging ও communication Android 
 | Architecture | MVVM, Repository pattern |
 | Navigation | Navigation Compose 2.8.2 |
 | Dependency Injection | Hilt 2.52 (KSP দিয়ে) |
-| Backend | Supabase Kotlin SDK 3.0.3 (Auth, Postgrest) |
+| Backend | Supabase Kotlin SDK 3.0.3 (Auth, Postgrest, Realtime) |
 | Network engine | Ktor 3.0.1 (Android) |
 | Build | AGP 8.5.2, Gradle 8.9, JDK 17, compileSdk 35, minSdk 24 |
-| CI | GitHub Actions (debug APK build) |
+| Session ও key storage | AndroidX Security Crypto (EncryptedSharedPreferences) |
+| Local history | Room 2.6.1 + SQLCipher 4.5.6 (encrypted SQLite) |
+| Test | JUnit 4 (unit test) |
+| CI | GitHub Actions (unit test + debug APK build) |
 
 ---
 
@@ -87,25 +105,25 @@ ChatX হলো একটি modern, secure messaging ও communication Android 
 
 ```
 app/src/main/java/com/chatx/app/
-├── ChatXApp.kt                 # Hilt Application class
-├── MainActivity.kt             # Entry point, ChatXRoot দেখায়
+├── ChatXApp.kt                    # Hilt Application class
+├── MainActivity.kt                # Entry point (config না থাকলে ConfigErrorScreen)
 ├── data/
-│   └── auth/AuthRepository.kt  # Supabase Auth-এর একমাত্র প্রবেশপথ
-├── di/
-│   └── SupabaseModule.kt       # SupabaseClient provider
-├── navigation/
-│   ├── ChatXRoot.kt            # Session অনুযায়ী auth বা main flow বাছাই
-│   ├── AuthNavHost.kt          # Login, sign up, OTP, forgot password
-│   ├── ChatXNavHost.kt         # Bottom navigation (main app)
-│   ├── BottomNavItem.kt        # Bottom nav tab-এর সংজ্ঞা
-│   └── SessionViewModel.kt
+│   ├── auth/                      # AuthRepository, EncryptedSessionManager
+│   ├── profile/                   # ProfileRepository, Profile, validation
+│   ├── chat/                      # ChatRepository (সার্ভার), models
+│   ├── local/                     # Room + SQLCipher: ChatDatabase, LocalMessageStore, DatabaseKeyStore
+│   └── security/SecurePrefs.kt    # Keystore-ভিত্তিক encrypted preferences
+├── di/SupabaseModule.kt           # SupabaseClient provider
+├── navigation/                    # ChatXRoot, AuthNavHost, ChatXNavHost, SessionViewModel
 └── ui/
-    ├── base/BaseViewModel.kt
-    ├── components/             # EmptyState, AuthScaffold, AuthTextField, AuthButton, validation
-    ├── screens/
-    │   ├── auth/               # Login, SignUp, Otp, ForgotPassword, NewPassword, AuthViewModel
-    │   ├── chats/, groups/, channels/, calls/, settings/
-    └── theme/                  # Color, Shape, Type, Theme
+    ├── base/                      # BaseViewModel, ErrorMessages (error -> friendly message)
+    ├── components/                # Auth UI components, validation, ConfigErrorScreen
+    ├── screens/                   # auth, chats, chat, profile, groups, channels, calls, settings
+    └── theme/
+
+app/src/test/                      # Unit test (chat logic, validation, error messages)
+supabase/migrations/               # 0001 ... 0005 (ক্রমানুসারে চালাতে হবে)
+gradle/libs.versions.toml          # সব dependency version এক জায়গায়
 ```
 
 ---
@@ -118,7 +136,10 @@ app/src/main/java/com/chatx/app/
 2. **Authentication → Sign In / Providers → Email**: Email provider চালু রাখুন এবং **Confirm email** চালু রাখুন।
 3. **Authentication → Email Templates**:
    - **Confirm signup** ও **Reset password** template-এ `{{ .ConfirmationURL }}` সরিয়ে `{{ .Token }}` ব্যবহার করুন।
-4. (ঐচ্ছিক) **Authentication → Emails → SMTP Settings**: Custom SMTP যোগ করুন। Free plan-এ built-in email-এর সীমা কম।
+4. **Authentication → Sign In / Providers → Email → Minimum password length**: `8` করুন (অ্যাপও ৮ অক্ষর চায়, সার্ভারেও একই নিয়ম থাকা ভালো)।
+5. **SQL Editor**-এ `supabase/migrations/` ফোল্ডারের ফাইলগুলো **ক্রমানুসারে** চালান: `0001` → `0002` → `0003` → `0004` → `0005`। প্রতিটি আবার চালানো নিরাপদ।
+6. **Database → Replication**-এ `messages` টেবিলের realtime চালু আছে কিনা দেখুন (migration-এ করা আছে)।
+7. (ঐচ্ছিক) **Authentication → Emails → SMTP Settings**: Custom SMTP যোগ করুন। Free plan-এ built-in email-এর সীমা কম।
 
 ### ২. Configuration
 
@@ -133,9 +154,15 @@ export SUPABASE_ANON_KEY="your-anon-public-key"
 ./gradlew assembleDebug
 ```
 
+> Gradle wrapper এই repo-তে নেই। একবার `gradle wrapper --gradle-version 8.9` চালিয়ে `gradlew`, `gradlew.bat` ও `gradle/wrapper/` commit করুন, তারপর `./gradlew` কাজ করবে।
+>
+> Release build-এ `SUPABASE_URL`/`SUPABASE_ANON_KEY` না থাকলে build ব্যর্থ হয়। Debug build-এ না থাকলে অ্যাপ "not configured" স্ক্রিন দেখায়।
+>
 > `.env` ফাইল নিজে থেকে Gradle পড়ে না। উপরের মতো environment variable হিসেবে সেট করতে হয়। `.env` ফাইল git-ignored।
 
-### ৩. Build
+### ৩. Test ও Build
+
+- Unit test: `gradle testDebugUnitTest` (CI-তেও চলে)
 
 - GitHub-এ `main` branch-এ push করলে **Actions** tab-এ `Android Debug Build` workflow চলবে।
 - সফল হলে `chatx-debug-apk` artifact download করে ফোনে install করুন।
@@ -146,6 +173,9 @@ export SUPABASE_ANON_KEY="your-anon-public-key"
 
 - **Anon key** APK-তে থাকে। এটি public key হিসেবে ডিজাইন করা, এবং আসল সুরক্ষা আসবে Row Level Security (RLS) থেকে।
 - **`service_role` key** কখনো app, repository, chat বা কোনো log-এ যাবে না। এটি শুধু trusted server-side কোডে ব্যবহার হবে।
+- Auth session (token) Keystore-ভিত্তিক encrypted storage-এ থাকে; `allowBackup` বন্ধ।
+- Encrypted storage খোলা না গেলে session সংরক্ষিত হয় না (plain-text-এ নামে না)।
+- Error-এর raw বার্তা UI বা log-এ যায় না, log-এ শুধু exception-এর ধরন থাকে।
 - Keystore, `.env`, SMTP password ও অন্য সব secret git-এ commit করা যাবে না।
 - Message payload, plaintext ও private key server log বা analytics-এ যাবে না।
 
@@ -153,7 +183,12 @@ export SUPABASE_ANON_KEY="your-anon-public-key"
 
 ## পরবর্তী ধাপ
 
-1. Sign up → OTP → login → logout → forgot password পুরো flow পরীক্ষা করে নিশ্চিত করা।
-2. Offline অবস্থার জন্য "No connection / Retry" screen।
-3. Profile ও unique username (Phase 2 শেষ করা)।
-4. Supabase database schema ও RLS policy লেখা।
+1. **ধাপ ২ (E2EE টেক্সট):** libsignal দিয়ে ১-টু-১ এনক্রিপশন; সার্ভারে শুধু ciphertext; প্রাপক লোকালি সংরক্ষণ করলে সার্ভারের কপি মোছা; ৩০ দিনের purge (`pg_cron`)।
+2. এনক্রিপ্টেড মিডিয়া ও ভয়েস (Supabase Storage + scheduled Edge Function দিয়ে ফাইল purge)।
+3. গ্রুপ (Sender Keys), তারপর কল।
+4. Offline-first chat list (কনভার্সেশনের তালিকা এখনো সার্ভার থেকে আসে, তাই অফলাইনে চ্যাট খোলা যায় না)।
+5. Release signing ও minify (Phase 10)।
+
+> **নোট ১:** v0.8.0 থেকে history ডিভাইসে জমা হয়। সার্ভার থেকে মোছা চালু করার আগে নিশ্চিত হতে হবে যে সব অপেক্ষমাণ মেসেজ ডিভাইসে নেমে গেছে (ধাপ ২-এ ডেলিভারি-ack দিয়ে করা হবে)। এর আগে purge চালালে যেসব মেসেজ এখনো কোনো ডিভাইসে নামেনি সেগুলো হারাবে।
+>
+> **নোট ২:** অ্যাপ আনইনস্টল করলে বা ফোন হারালে লোকাল history ফেরত আসে না (backup বন্ধ, key ডিভাইসেই)।

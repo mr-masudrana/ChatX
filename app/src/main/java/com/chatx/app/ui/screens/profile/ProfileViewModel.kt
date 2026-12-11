@@ -46,9 +46,8 @@ class ProfileViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setState {
-                    it.copy(isLoading = false, errorMessage = e.message ?: "Could not load profile.")
-                }
+                val message = userMessage(e, "Could not load profile.")
+                setState { it.copy(isLoading = false, errorMessage = message) }
             }
         }
     }
@@ -86,7 +85,7 @@ class ProfileViewModel @Inject constructor(
                 val message = if (e.message?.contains("duplicate", ignoreCase = true) == true) {
                     "This username is already taken."
                 } else {
-                    e.message ?: "Could not save profile."
+                    userMessage(e, "Could not save profile.")
                 }
                 setState { it.copy(isSaving = false, errorMessage = message) }
             }

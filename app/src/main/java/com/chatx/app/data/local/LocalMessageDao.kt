@@ -1,0 +1,48 @@
+package com.chatx.app.data.local
+
+import androidx.room.Dao
+import androidx.room.Insert
+import androidx.room.OnConflictStrategy
+import androidx.room.Query
+import kotlinx.coroutines.flow.Flow
+
+@Dao
+interface LocalMessageDao {
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertAll(messages: List<LocalMessage>)
+
+    /** The newest [limit] messages of a conversation, oldest first. */
+    @Query(
+        """
+        SELECT * FROM (
+            SELECT * FROM messages
+            WHERE ownerId = :ownerId AND conversationId = :conversationId
+            ORDER BY createdAt DESC, id DESC
+            LIMIT :limit
+        ) ORDER BY createdAt ASC, id ASC
+        """
+    )
+    fun observeLatest(ownerId: String, conversationId: String, limit: Int): Flow<List<LocalMessage>>
+
+    @Query("SELECT COUNT(*) FROM messages WHERE ownerId = :ownerId AND conversationId = :conversationId")
+    fun observeCount(ownerId: String, conversationId: String): Flow<Int>
+
+    @Query("SELECT COUNT(*) FROM messages WHERE ownerId = :ownerId AND conversationId = :conversationId")
+    suspend fun count(ownerId: String, conversationId: String): Int
+
+    @Query(
+        """
+        SELECT createdAt FROM messages
+        WHERE ownerId = :ownerId AND conversationId = :conversationId
+        ORDER BY createdAt ASC, id ASC LIMIT 1
+        """
+    )
+    suspend fun oldestCreatedAt(ownerId: String, conversationId: String): String?
+
+    @Query("SELECT syncedUpTo FROM sync_state WHERE ownerId = :ownerId AND conversationId = :conversationId")
+    suspend fun syncedUpTo(ownerId: String, conversationId: String): String?
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun setSyncState(state: SyncState)
+}

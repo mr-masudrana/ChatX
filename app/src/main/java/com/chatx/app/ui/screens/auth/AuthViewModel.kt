@@ -65,12 +65,8 @@ class AuthViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setState {
-                    it.copy(
-                        isLoading = false,
-                        errorMessage = e.message ?: "Something went wrong. Please try again."
-                    )
-                }
+                val message = userMessage(e, "Something went wrong. Please try again.")
+                setState { it.copy(isLoading = false, errorMessage = message) }
             }
         }
     }

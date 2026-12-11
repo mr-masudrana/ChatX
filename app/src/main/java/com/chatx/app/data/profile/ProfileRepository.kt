@@ -3,6 +3,9 @@ package com.chatx.app.data.profile
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
+import io.github.jan.supabase.postgrest.postgrest
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -34,17 +37,13 @@ class ProfileRepository @Inject constructor(
         }
     }
 
-    /** Finds users whose username starts with [prefix]. The caller must sanitize the prefix. */
+    /**
+     * Finds users whose username starts with [prefix] (3-20 characters).
+     * Goes through the `search_profiles` database function, because profiles of
+     * strangers cannot be read directly. The function also escapes LIKE wildcards.
+     */
     suspend fun searchByUsername(prefix: String): List<Profile> {
-        val me = currentUserId()
-        return client.from("profiles")
-            .select {
-                filter {
-                    ilike("username", "$prefix%")
-                    neq("id", me)
-                }
-                limit(20)
-            }
-            .decodeList<Profile>()
+        val params = buildJsonObject { put("prefix", prefix) }
+        return client.postgrest.rpc("search_profiles", params).decodeList<Profile>()
     }
 }

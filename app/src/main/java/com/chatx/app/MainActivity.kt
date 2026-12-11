@@ -6,6 +6,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import com.chatx.app.navigation.ChatXRoot
+import com.chatx.app.ui.components.ConfigErrorScreen
 import com.chatx.app.ui.theme.ChatXTheme
 import dagger.hilt.android.AndroidEntryPoint
 
@@ -18,7 +19,11 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         setContent {
             ChatXTheme {
-                ChatXRoot()
+                if (BuildConfig.SUPABASE_URL.isBlank() || BuildConfig.SUPABASE_ANON_KEY.isBlank()) {
+                    ConfigErrorScreen()
+                } else {
+                    ChatXRoot()
+                }
             }
         }
     }

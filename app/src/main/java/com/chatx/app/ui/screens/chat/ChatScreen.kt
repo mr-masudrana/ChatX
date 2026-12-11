@@ -1,6 +1,7 @@
 package com.chatx.app.ui.screens.chat
 
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -8,8 +9,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
@@ -18,23 +19,36 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Send
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
-import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
 import com.chatx.app.data.chat.Message
+import com.chatx.app.data.chat.QUICK_REACTIONS
+import com.chatx.app.data.chat.Reaction
 
 @Composable
 fun ChatScreen(
@@ -45,11 +59,104 @@ fun ChatScreen(
     val state by viewModel.uiState.collectAsState()
     val listState = rememberLazyListState()
 
-    // Scroll to the newest message whenever the list changes
-    LaunchedEffect(state.messages.size) {
-        if (state.messages.isNotEmpty()) {
-            listState.animateScrollToItem(state.messages.size - 1)
+    // The message the user tapped, and the one being edited.
+    var actionTarget by remember { mutableStateOf<Message?>(null) }
+    var editTarget by remember { mutableStateOf<Message?>(null) }
+
+    // Tell the ViewModel when the chat is on screen, so incoming messages count as read.
+    val lifecycleOwner = LocalLifecycleOwner.current
+    DisposableEffect(lifecycleOwner) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> viewModel.setVisible(true)
+                Lifecycle.Event.ON_PAUSE -> viewModel.setVisible(false)
+                else -> Unit
+            }
         }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
+    }
+
+    // Scroll to the bottom when a new message arrives or is sent. Loading older
+    // messages changes neither, so it does not pull the user back down.
+    val rows = remember(state.messages) { buildChatRows(state.messages) }
+    val lastMessageId = state.messages.lastOrNull()?.id
+    LaunchedEffect(lastMessageId, state.pending.size) {
+        val headerCount = if (state.hasMore) 1 else 0
+        val total = headerCount + rows.size + state.pending.size
+        if (state.messages.size + state.pending.size > 0) {
+            listState.animateScrollToItem(total - 1)
+        }
+    }
+
+    // Menu for a message: reactions, reply, and (for your own messages) edit and delete
+    actionTarget?.let { message ->
+        val isMine = message.senderId == state.currentUserId
+        AlertDialog(
+            onDismissRequest = { actionTarget = null },
+            title = { Text("Message") },
+            text = {
+                Column {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceEvenly
+                    ) {
+                        QUICK_REACTIONS.forEach { emoji ->
+                            TextButton(onClick = {
+                                viewModel.toggleReaction(message.id, emoji)
+                                actionTarget = null
+                            }) { Text(emoji) }
+                        }
+                    }
+                    TextButton(onClick = {
+                        viewModel.setReplyTo(message)
+                        actionTarget = null
+                    }) { Text("Reply") }
+                    if (isMine) {
+                        TextButton(onClick = {
+                            editTarget = message
+                            actionTarget = null
+                        }) { Text("Edit") }
+                        TextButton(onClick = {
+                            viewModel.deleteMessage(message.id)
+                            actionTarget = null
+                        }) { Text("Delete for everyone") }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { actionTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Edit dialog
+    editTarget?.let { message ->
+        var text by remember(message.id) { mutableStateOf(message.body) }
+        AlertDialog(
+            onDismissRequest = { editTarget = null },
+            title = { Text("Edit message") },
+            text = {
+                OutlinedTextField(
+                    value = text,
+                    onValueChange = { text = it.take(MAX_MESSAGE_LENGTH) },
+                    modifier = Modifier.fillMaxWidth(),
+                    maxLines = 6
+                )
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        viewModel.editMessage(message.id, text)
+                        editTarget = null
+                    },
+                    enabled = text.isNotBlank()
+                ) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editTarget = null }) { Text("Cancel") }
+            }
+        )
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
@@ -73,7 +180,7 @@ fun ChatScreen(
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
                 state.isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                state.messages.isEmpty() -> Text(
+                state.messages.isEmpty() && state.pending.isEmpty() -> Text(
                     text = "No messages yet. Say hello!",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -85,10 +192,68 @@ fun ChatScreen(
                     modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
                     verticalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
-                    items(state.messages, key = { it.id }) { message ->
-                        MessageBubble(
-                            message = message,
-                            isMine = message.senderId == state.currentUserId
+                    if (state.hasMore) {
+                        item(key = "load-older") {
+                            Box(modifier = Modifier.fillMaxWidth(), contentAlignment = Alignment.Center) {
+                                if (state.isLoadingOlder) {
+                                    CircularProgressIndicator(modifier = Modifier.size(24.dp))
+                                } else {
+                                    TextButton(onClick = viewModel::loadOlder) {
+                                        Text("Load older messages")
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    // Only the newest of your own messages shows a delivery status
+                    val lastOwnId = state.messages
+                        .lastOrNull { it.senderId == state.currentUserId && it.deletedAt == null }
+                        ?.id
+
+                    items(
+                        rows,
+                        key = { row ->
+                            when (row) {
+                                is ChatRow.DateHeader -> row.key
+                                is ChatRow.MessageItem -> row.message.id
+                            }
+                        }
+                    ) { row ->
+                        when (row) {
+                            is ChatRow.DateHeader -> DateHeaderChip(row.label)
+                            is ChatRow.MessageItem -> {
+                                val message = row.message
+                                val isMine = message.senderId == state.currentUserId
+                                val quoted = message.replyToId?.let { id ->
+                                    state.messages.firstOrNull { it.id == id }
+                                }
+                                MessageBubble(
+                                    message = message,
+                                    isMine = isMine,
+                                    quoteText = message.replyToId?.let { quoted?.let { previewText(it) } ?: "Replied message" },
+                                    reactions = state.reactions[message.id].orEmpty(),
+                                    currentUserId = state.currentUserId,
+                                    status = if (message.id == lastOwnId) {
+                                        receiptStatus(message, state.otherDeliveredUpTo, state.otherReadUpTo)
+                                    } else {
+                                        null
+                                    },
+                                    time = formatTime(message.createdAt),
+                                    onClick = if (message.deletedAt == null) {
+                                        { actionTarget = message }
+                                    } else {
+                                        null
+                                    }
+                                )
+                            }
+                        }
+                    }
+                    items(state.pending, key = { it.localId }) { pending ->
+                        PendingBubble(
+                            pending = pending,
+                            onRetry = { viewModel.retry(pending.localId) },
+                            onDiscard = { viewModel.discard(pending.localId) }
                         )
                     }
                 }
@@ -102,6 +267,32 @@ fun ChatScreen(
                 color = MaterialTheme.colorScheme.error,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
+        }
+
+        // Reply preview
+        state.replyTo?.let { target ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Replying to",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = previewText(target),
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                TextButton(onClick = { viewModel.setReplyTo(null) }) { Text("Cancel") }
+            }
         }
 
         // Input
@@ -122,39 +313,187 @@ fun ChatScreen(
             Spacer(modifier = Modifier.width(8.dp))
             IconButton(
                 onClick = viewModel::send,
-                enabled = state.draft.isNotBlank() && !state.isSending && state.conversationId != null
+                enabled = state.draft.isNotBlank() && state.conversationId != null
             ) {
-                if (state.isSending) {
-                    CircularProgressIndicator(modifier = Modifier.height(20.dp))
-                } else {
-                    Icon(Icons.Filled.Send, contentDescription = "Send")
+                Icon(Icons.Filled.Send, contentDescription = "Send")
+            }
+        }
+    }
+}
+
+/** A short text for a message, used in reply previews. */
+private fun previewText(message: Message): String =
+    if (message.deletedAt != null) "This message was deleted" else message.body.take(80)
+
+/**
+ * "Read" if the other person has read up to this message, "Delivered" if their device has
+ * saved it, otherwise "Sent". Timestamps are compared as text, which matches the sync cursor.
+ */
+private fun receiptStatus(message: Message, deliveredUpTo: String?, readUpTo: String?): String = when {
+    readUpTo != null && message.createdAt <= readUpTo -> "Read"
+    deliveredUpTo != null && message.createdAt <= deliveredUpTo -> "Delivered"
+    else -> "Sent"
+}
+
+@Composable
+private fun MessageBubble(
+    message: Message,
+    isMine: Boolean,
+    quoteText: String?,
+    reactions: List<Reaction>,
+    currentUserId: String?,
+    status: String?,
+    time: String?,
+    onClick: (() -> Unit)?
+) {
+    val deleted = message.deletedAt != null
+    Row(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
+    ) {
+        Column(horizontalAlignment = if (isMine) Alignment.End else Alignment.Start) {
+            Box(
+                modifier = Modifier
+                    .widthIn(max = 280.dp)
+                    .background(
+                        color = when {
+                            deleted -> MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f)
+                            isMine -> MaterialTheme.colorScheme.primary
+                            else -> MaterialTheme.colorScheme.surfaceVariant
+                        },
+                        shape = RoundedCornerShape(16.dp)
+                    )
+                    .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
+            ) {
+                Column {
+                    if (quoteText != null && !deleted) {
+                        Text(
+                            text = quoteText,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .background(
+                                    MaterialTheme.colorScheme.surface.copy(alpha = 0.25f),
+                                    RoundedCornerShape(8.dp)
+                                )
+                                .padding(horizontal = 8.dp, vertical = 4.dp)
+                        )
+                        Spacer(modifier = Modifier.size(4.dp))
+                    }
+                    if (deleted) {
+                        Text(
+                            text = "This message was deleted",
+                            style = MaterialTheme.typography.bodyMedium,
+                            fontStyle = FontStyle.Italic,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    } else {
+                        Text(
+                            text = message.body,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = if (isMine) MaterialTheme.colorScheme.onPrimary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+
+            if (!deleted && reactions.isNotEmpty()) {
+                Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                    reactions.groupBy { it.emoji }.forEach { (emoji, list) ->
+                        val mine = list.any { it.userId == currentUserId }
+                        Text(
+                            text = "$emoji ${list.size}",
+                            style = MaterialTheme.typography.labelMedium,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            modifier = Modifier
+                                .background(
+                                    color = if (mine) MaterialTheme.colorScheme.primaryContainer
+                                    else MaterialTheme.colorScheme.surfaceVariant,
+                                    shape = RoundedCornerShape(12.dp)
+                                )
+                                .padding(horizontal = 6.dp, vertical = 2.dp)
+                        )
+                    }
+                }
+            }
+
+            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                if (time != null) {
+                    Text(
+                        text = time,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (!deleted && message.editedAt != null) {
+                    Text(
+                        text = "edited",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (status != null) {
+                    Text(
+                        text = status,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (status == "Read") MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
                 }
             }
         }
     }
 }
 
+/** A message that is still being sent, or that failed and can be retried or deleted. */
 @Composable
-private fun MessageBubble(message: Message, isMine: Boolean) {
-    Row(
+private fun PendingBubble(
+    pending: PendingMessage,
+    onRetry: () -> Unit,
+    onDiscard: () -> Unit
+) {
+    Column(
         modifier = Modifier.fillMaxWidth(),
-        horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
+        horizontalAlignment = Alignment.End
     ) {
         Box(
             modifier = Modifier
                 .widthIn(max = 280.dp)
+                .alpha(if (pending.failed) 1f else 0.6f)
                 .background(
-                    color = if (isMine) MaterialTheme.colorScheme.primary
-                    else MaterialTheme.colorScheme.surfaceVariant,
+                    color = if (pending.failed) MaterialTheme.colorScheme.errorContainer
+                    else MaterialTheme.colorScheme.primary,
                     shape = RoundedCornerShape(16.dp)
                 )
                 .padding(horizontal = 12.dp, vertical = 8.dp)
         ) {
             Text(
-                text = message.body,
+                text = pending.body,
                 style = MaterialTheme.typography.bodyLarge,
-                color = if (isMine) MaterialTheme.colorScheme.onPrimary
-                else MaterialTheme.colorScheme.onSurfaceVariant
+                color = if (pending.failed) MaterialTheme.colorScheme.onErrorContainer
+                else MaterialTheme.colorScheme.onPrimary
+            )
+        }
+        if (pending.failed) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    text = "Not sent",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.error
+                )
+                TextButton(onClick = onRetry) { Text("Retry") }
+                TextButton(onClick = onDiscard) { Text("Delete") }
+            }
+        } else {
+            Text(
+                text = "Sending…",
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
     }

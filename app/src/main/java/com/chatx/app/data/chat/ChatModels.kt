@@ -9,15 +9,37 @@ data class Message(
     @SerialName("conversation_id") val conversationId: String,
     @SerialName("sender_id") val senderId: String,
     val body: String,
-    @SerialName("created_at") val createdAt: String
+    @SerialName("created_at") val createdAt: String,
+    @SerialName("edited_at") val editedAt: String? = null,
+    @SerialName("deleted_at") val deletedAt: String? = null,
+    @SerialName("reply_to_id") val replyToId: String? = null
 )
 
 @Serializable
 data class NewMessage(
     @SerialName("conversation_id") val conversationId: String,
     @SerialName("sender_id") val senderId: String,
-    val body: String
+    val body: String,
+    @SerialName("reply_to_id") val replyToId: String? = null
 )
+
+@Serializable
+data class Reaction(
+    @SerialName("message_id") val messageId: String,
+    @SerialName("user_id") val userId: String,
+    val emoji: String
+)
+
+@Serializable
+data class NewReaction(
+    @SerialName("message_id") val messageId: String,
+    @SerialName("conversation_id") val conversationId: String,
+    @SerialName("user_id") val userId: String,
+    val emoji: String
+)
+
+/** Reactions offered in the message menu. */
+val QUICK_REACTIONS = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
 
 /** One row of the chat list, returned by list_my_conversations(). */
 @Serializable
@@ -32,3 +54,11 @@ data class ConversationSummary(
 
 val ConversationSummary.title: String
     get() = otherDisplayName.ifBlank { "@${otherUsername.orEmpty()}" }
+
+/** One user's delivery and read cursors in a conversation (see 0008_delivery_read_receipts.sql). */
+@Serializable
+data class ReadState(
+    @SerialName("user_id") val userId: String,
+    @SerialName("delivered_up_to") val deliveredUpTo: String? = null,
+    @SerialName("read_up_to") val readUpTo: String? = null
+)

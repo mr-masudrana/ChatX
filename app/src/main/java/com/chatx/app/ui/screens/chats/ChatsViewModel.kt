@@ -32,23 +32,39 @@ class ChatsViewModel @Inject constructor(
 ) : BaseViewModel<ChatsUiState>(ChatsUiState()) {
 
     private var searchJob: Job? = null
+    private var loadJob: Job? = null
 
     init {
         loadConversations()
+        observeLiveActivity()
     }
 
+    /** Called on start, on screen resume, and whenever a new message arrives. */
     fun loadConversations() {
-        viewModelScope.launch {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch {
             setState { it.copy(isLoadingConversations = true) }
             try {
                 val conversations = chatRepository.listConversations()
-                setState { it.copy(isLoadingConversations = false, conversations = conversations) }
+                setState { it.copy(isLoadingConversations = false, conversations = conversations, errorMessage = null) }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setState {
-                    it.copy(isLoadingConversations = false, errorMessage = e.message ?: "Could not load chats.")
-                }
+                val message = userMessage(e, "Could not load chats.")
+                setState { it.copy(isLoadingConversations = false, errorMessage = message) }
+            }
+        }
+    }
+
+    /** Keeps the list fresh while the screen stays open. If realtime is unavailable, refresh on resume still works. */
+    private fun observeLiveActivity() {
+        viewModelScope.launch {
+            try {
+                chatRepository.observeMessageActivity().collect { loadConversations() }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Live refresh is optional; the list still refreshes when the screen resumes.
             }
         }
     }
@@ -72,7 +88,8 @@ class ChatsViewModel @Inject constructor(
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
-                setState { it.copy(isSearching = false, errorMessage = e.message ?: "Search failed.") }
+                val message = userMessage(e, "Search failed.")
+                setState { it.copy(isSearching = false, errorMessage = message) }
             }
         }
     }

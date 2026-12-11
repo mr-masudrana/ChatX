@@ -1,0 +1,27 @@
+package com.chatx.app.data.local
+
+import android.content.Context
+import androidx.room.Room
+import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
+
+object ChatDatabaseFactory {
+    private const val DB_NAME = "chatx_local.db"
+
+    fun create(context: Context): ChatDatabase {
+        val app = context.applicationContext
+        return when (val key = DatabaseKeyStore.load(app)) {
+            is DatabaseKey.Available -> {
+                // A freshly generated key cannot open an older file, so start clean.
+                if (key.isNew) app.deleteDatabase(DB_NAME)
+                System.loadLibrary("sqlcipher")
+                Room.databaseBuilder(app, ChatDatabase::class.java, DB_NAME)
+                    .openHelperFactory(SupportOpenHelperFactory(key.bytes))
+                    .addMigrations(ChatDatabase.MIGRATION_1_2, ChatDatabase.MIGRATION_2_3)
+                    .build()
+            }
+            // No secure key storage: keep history in memory only, never in a readable file.
+            DatabaseKey.Unavailable ->
+                Room.inMemoryDatabaseBuilder(app, ChatDatabase::class.java).build()
+        }
+    }
+}

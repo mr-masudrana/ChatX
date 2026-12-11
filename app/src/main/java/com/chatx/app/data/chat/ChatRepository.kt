@@ -5,6 +5,7 @@ import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.from
 import io.github.jan.supabase.postgrest.postgrest
 import io.github.jan.supabase.postgrest.query.Order
+import io.github.jan.supabase.postgrest.query.filter.FilterOperator
 import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
@@ -15,12 +16,19 @@ import kotlinx.coroutines.flow.emitAll
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.flow.merge
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import java.time.Instant
+import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+
+const val MESSAGE_PAGE_SIZE = 50
+private const val SUBSCRIBE_TIMEOUT_MS = 8_000L
 
 /**
  * Conversation and message operations. Access rules are enforced by RLS on the server.
@@ -47,45 +55,263 @@ class ChatRepository @Inject constructor(
             .decodeList<ConversationSummary>()
     }
 
-    suspend fun loadMessages(conversationId: String): List<Message> {
-        return client.from("messages")
+    /** The newest [MESSAGE_PAGE_SIZE] messages, oldest first. */
+    suspend fun loadLatestMessages(conversationId: String): List<Message> =
+        fetchPage(conversationId, before = null)
+
+    /** Up to [MESSAGE_PAGE_SIZE] messages created before [before] (a `created_at` value), oldest first. */
+    suspend fun loadOlderMessages(conversationId: String, before: String): List<Message> =
+        fetchPage(conversationId, before)
+
+    private suspend fun fetchPage(conversationId: String, before: String?): List<Message> {
+        val newestFirst = client.from("messages")
             .select {
-                filter { eq("conversation_id", conversationId) }
-                order("created_at", Order.ASCENDING)
-                limit(200)
+                filter {
+                    eq("conversation_id", conversationId)
+                    if (before != null) lt("created_at", before)
+                }
+                order("created_at", Order.DESCENDING)
+                limit(MESSAGE_PAGE_SIZE.toLong())
             }
             .decodeList<Message>()
+        return newestFirst.reversed()
     }
 
-    suspend fun sendMessage(conversationId: String, body: String) {
-        client.from("messages").insert(
-            NewMessage(
-                conversationId = conversationId,
-                senderId = currentUserId(),
-                body = body
-            )
-        )
+    /** Messages created after [after] (a `created_at` value), oldest first, at most [MESSAGE_PAGE_SIZE]. */
+    suspend fun loadNewerMessages(conversationId: String, after: String): List<Message> =
+        client.from("messages")
+            .select {
+                filter {
+                    eq("conversation_id", conversationId)
+                    gt("created_at", after)
+                }
+                order("created_at", Order.ASCENDING)
+                limit(MESSAGE_PAGE_SIZE.toLong())
+            }
+            .decodeList<Message>()
+
+    /** Inserts the message (optionally as a reply) and returns the stored row. */
+    suspend fun sendMessage(conversationId: String, body: String, replyToId: String? = null): Message {
+        return client.from("messages")
+            .insert(
+                NewMessage(
+                    conversationId = conversationId,
+                    senderId = currentUserId(),
+                    body = body,
+                    replyToId = replyToId
+                )
+            ) { select() }
+            .decodeSingle<Message>()
+    }
+
+    /** Changes the text of one of your own messages. Returns the stored row. */
+    suspend fun editMessage(messageId: String, body: String): Message {
+        val me = currentUserId()
+        return client.from("messages")
+            .update({
+                set("body", body)
+                set("edited_at", Instant.now().toString())
+            }) {
+                filter {
+                    eq("id", messageId)
+                    eq("sender_id", me)
+                }
+                select()
+            }
+            .decodeSingle<Message>()
+    }
+
+    /** Deletes one of your own messages for everyone: the text is cleared on the server. */
+    suspend fun deleteMessage(messageId: String): Message {
+        val me = currentUserId()
+        return client.from("messages")
+            .update({
+                set("body", "")
+                set("deleted_at", Instant.now().toString())
+            }) {
+                filter {
+                    eq("id", messageId)
+                    eq("sender_id", me)
+                }
+                select()
+            }
+            .decodeSingle<Message>()
     }
 
     /**
-     * Emits messages inserted into the given conversation.
-     * The channel is subscribed while collecting and removed when collection stops.
+     * Emits messages inserted or changed (edited or deleted) in the given conversation.
+     * The server filters by conversation_id.
+     *
+     * [onSubscribed] is called once the channel is subscribed, or as soon as subscribing
+     * has failed or timed out. Callers load history after it, so no message can fall into
+     * the gap between "loaded" and "listening". If subscribing fails, the flow then throws.
      */
-    fun observeNewMessages(conversationId: String): Flow<Message> = flow {
+    fun observeNewMessages(
+        conversationId: String,
+        onSubscribed: suspend () -> Unit = {}
+    ): Flow<Message> = flow {
         val channel = client.realtime.channel("messages-$conversationId")
         val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
             table = "messages"
+            filter("conversation_id", FilterOperator.EQ, conversationId)
         }
-        channel.subscribe()
+        val updates = channel.postgresChangeFlow<PostgresAction.Update>(schema = "public") {
+            table = "messages"
+            filter("conversation_id", FilterOperator.EQ, conversationId)
+        }
         try {
+            val subscribed = withTimeoutOrNull(SUBSCRIBE_TIMEOUT_MS) {
+                channel.subscribe(blockUntilSubscribed = true)
+                true
+            } ?: false
+            onSubscribed()
+            if (!subscribed) throw IllegalStateException("Live updates unavailable")
+
+            val fromInserts = inserts.map { Json.decodeFromJsonElement(Message.serializer(), it.record) }
+            val fromUpdates = updates.map { Json.decodeFromJsonElement(Message.serializer(), it.record) }
             emitAll(
-                inserts
-                    .map { Json.decodeFromJsonElement(Message.serializer(), it.record) }
+                merge(fromInserts, fromUpdates)
                     .filter { it.conversationId == conversationId }
             )
         } finally {
             withContext(NonCancellable) {
-                channel.unsubscribe()
+                client.realtime.removeChannel(channel)
+            }
+        }
+    }
+
+    /** All reactions in a conversation. RLS limits them to members. */
+    suspend fun loadReactions(conversationId: String): List<Reaction> =
+        client.from("message_reactions")
+            .select {
+                filter { eq("conversation_id", conversationId) }
+            }
+            .decodeList<Reaction>()
+
+    suspend fun addReaction(conversationId: String, messageId: String, emoji: String) {
+        client.from("message_reactions").insert(
+            NewReaction(
+                messageId = messageId,
+                conversationId = conversationId,
+                userId = currentUserId(),
+                emoji = emoji
+            )
+        )
+    }
+
+    suspend fun removeReaction(messageId: String, emoji: String) {
+        val me = currentUserId()
+        client.from("message_reactions").delete {
+            filter {
+                eq("message_id", messageId)
+                eq("user_id", me)
+                eq("emoji", emoji)
+            }
+        }
+    }
+
+    /** Emits a signal whenever a reaction is added or removed in the conversation. */
+    fun observeReactionActivity(conversationId: String): Flow<Unit> = flow {
+        val channel = client.realtime.channel("reactions-$conversationId-${UUID.randomUUID()}")
+        val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
+            table = "message_reactions"
+            filter("conversation_id", FilterOperator.EQ, conversationId)
+        }
+        val deletes = channel.postgresChangeFlow<PostgresAction.Delete>(schema = "public") {
+            table = "message_reactions"
+            filter("conversation_id", FilterOperator.EQ, conversationId)
+        }
+        try {
+            val subscribed = withTimeoutOrNull(SUBSCRIBE_TIMEOUT_MS) {
+                channel.subscribe(blockUntilSubscribed = true)
+                true
+            } ?: false
+            if (!subscribed) throw IllegalStateException("Live updates unavailable")
+
+            emitAll(merge(inserts.map { Unit }, deletes.map { Unit }))
+        } finally {
+            withContext(NonCancellable) {
+                client.realtime.removeChannel(channel)
+            }
+        }
+    }
+
+    /** Both members' delivery and read cursors for the conversation. RLS limits them to members. */
+    suspend fun loadReadStates(conversationId: String): List<ReadState> =
+        client.from("conversation_read_state")
+            .select {
+                filter { eq("conversation_id", conversationId) }
+            }
+            .decodeList<ReadState>()
+
+    /** Tells the server this device has saved messages up to [upTo] (a `created_at` value). */
+    suspend fun markDelivered(conversationId: String, upTo: String) {
+        client.postgrest.rpc(
+            "mark_delivered",
+            buildJsonObject {
+                put("conv", conversationId)
+                put("up_to", upTo)
+            }
+        )
+    }
+
+    /** Tells the server the user has seen messages up to [upTo] with the chat open. */
+    suspend fun markRead(conversationId: String, upTo: String) {
+        client.postgrest.rpc(
+            "mark_read",
+            buildJsonObject {
+                put("conv", conversationId)
+                put("up_to", upTo)
+            }
+        )
+    }
+
+    /** Emits a signal whenever either member's receipt cursor changes in the conversation. */
+    fun observeReadStates(conversationId: String): Flow<Unit> = flow {
+        val channel = client.realtime.channel("receipts-$conversationId-${UUID.randomUUID()}")
+        val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
+            table = "conversation_read_state"
+            filter("conversation_id", FilterOperator.EQ, conversationId)
+        }
+        val updates = channel.postgresChangeFlow<PostgresAction.Update>(schema = "public") {
+            table = "conversation_read_state"
+            filter("conversation_id", FilterOperator.EQ, conversationId)
+        }
+        try {
+            val subscribed = withTimeoutOrNull(SUBSCRIBE_TIMEOUT_MS) {
+                channel.subscribe(blockUntilSubscribed = true)
+                true
+            } ?: false
+            if (!subscribed) throw IllegalStateException("Live updates unavailable")
+
+            emitAll(merge(inserts.map { Unit }, updates.map { Unit }))
+        } finally {
+            withContext(NonCancellable) {
+                client.realtime.removeChannel(channel)
+            }
+        }
+    }
+
+    /**
+     * Emits a signal whenever any message visible to the user is inserted.
+     * The chat list uses it to refresh. RLS means only the user's own conversations trigger it.
+     */
+    fun observeMessageActivity(): Flow<Unit> = flow {
+        val channel = client.realtime.channel("chat-list")
+        val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
+            table = "messages"
+        }
+        try {
+            val subscribed = withTimeoutOrNull(SUBSCRIBE_TIMEOUT_MS) {
+                channel.subscribe(blockUntilSubscribed = true)
+                true
+            } ?: false
+            if (!subscribed) throw IllegalStateException("Live updates unavailable")
+
+            emitAll(inserts.map { })
+        } finally {
+            withContext(NonCancellable) {
+                client.realtime.removeChannel(channel)
             }
         }
     }
