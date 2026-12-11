@@ -193,7 +193,7 @@ class ChatViewModel @Inject constructor(
                 latest.lastOrNull()?.let { store.markSynced(me, conversationId, it.createdAt) }
                 serverHasMore.value = latest.size >= MESSAGE_PAGE_SIZE
             } else {
-                var cursor = syncedUpTo
+                var cursor: String = syncedUpTo
                 var pages = 0
                 while (pages < MAX_CATCH_UP_PAGES) {
                     val page = repository.loadNewerMessages(conversationId, cursor)

@@ -52,6 +52,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import com.chatx.app.data.chat.Message
 import com.chatx.app.data.chat.QUICK_REACTIONS
 import com.chatx.app.data.chat.Reaction
+import com.chatx.app.data.chat.title
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
