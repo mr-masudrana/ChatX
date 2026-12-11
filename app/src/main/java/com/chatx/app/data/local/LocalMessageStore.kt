@@ -46,6 +46,17 @@ class LocalMessageStore @Inject constructor(
     suspend fun syncedUpTo(ownerId: String, conversationId: String): String? =
         withContext(Dispatchers.IO) { dao().syncedUpTo(ownerId, conversationId) }
 
+    suspend fun savePending(pending: PendingLocal) {
+        withContext(Dispatchers.IO) { dao().insertPending(pending) }
+    }
+
+    suspend fun removePending(ownerId: String, localId: String) {
+        withContext(Dispatchers.IO) { dao().deletePending(ownerId, localId) }
+    }
+
+    suspend fun loadPending(ownerId: String, conversationId: String): List<PendingLocal> =
+        withContext(Dispatchers.IO) { dao().pendingFor(ownerId, conversationId) }
+
     suspend fun markSynced(ownerId: String, conversationId: String, upTo: String) {
         withContext(Dispatchers.IO) { dao().setSyncState(SyncState(ownerId, conversationId, upTo)) }
     }

@@ -26,7 +26,10 @@ fun ChatXRoot(viewModel: SessionViewModel = hiltViewModel()) {
         ) {
             CircularProgressIndicator()
         }
-        status is SessionStatus.Authenticated && !recovery -> ChatXNavHost()
+        // RefreshFailure means the token could not be refreshed (usually offline). The session is
+        // still stored and is retried automatically, so keep showing the app and its saved chats.
+        (status is SessionStatus.Authenticated || status is SessionStatus.RefreshFailure) && !recovery ->
+            ChatXNavHost()
         else -> AuthNavHost()
     }
 }

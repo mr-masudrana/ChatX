@@ -13,6 +13,7 @@ import io.github.jan.supabase.auth.Auth
 import io.github.jan.supabase.createSupabaseClient
 import io.github.jan.supabase.postgrest.Postgrest
 import io.github.jan.supabase.realtime.Realtime
+import io.github.jan.supabase.storage.Storage
 import javax.inject.Singleton
 
 @Module
@@ -22,7 +23,6 @@ object SupabaseModule {
     @Provides
     @Singleton
     fun provideSupabaseClient(@ApplicationContext context: Context): SupabaseClient {
-        // MainActivity shows a "not configured" screen before this is ever reached.
         require(BuildConfig.SUPABASE_URL.isNotBlank()) { "SUPABASE_URL is not configured" }
         require(BuildConfig.SUPABASE_ANON_KEY.isNotBlank()) { "SUPABASE_ANON_KEY is not configured" }
 
@@ -31,10 +31,12 @@ object SupabaseModule {
             supabaseKey = BuildConfig.SUPABASE_ANON_KEY
         ) {
             install(Auth) {
+                // Tokens go to Keystore-backed encrypted preferences, never to plain storage.
                 sessionManager = EncryptedSessionManager(context)
             }
             install(Postgrest)
             install(Realtime)
+            install(Storage)
         }
     }
 }

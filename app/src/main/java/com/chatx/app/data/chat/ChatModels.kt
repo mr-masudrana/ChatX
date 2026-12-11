@@ -14,16 +14,22 @@ data class Message(
     @SerialName("deleted_at") val deletedAt: String? = null,
     @SerialName("reply_to_id") val replyToId: String? = null,
     @SerialName("pinned_at") val pinnedAt: String? = null,
-    @SerialName("is_forwarded") val isForwarded: Boolean = false
+    @SerialName("is_forwarded") val isForwarded: Boolean = false,
+    @SerialName("attachment_path") val attachmentPath: String? = null,
+    @SerialName("attachment_mime") val attachmentMime: String? = null
 )
 
 @Serializable
 data class NewMessage(
+    /** Chosen by the app, so that a retried send is recognised by the server as the same message. */
+    val id: String? = null,
     @SerialName("conversation_id") val conversationId: String,
     @SerialName("sender_id") val senderId: String,
     val body: String,
     @SerialName("reply_to_id") val replyToId: String? = null,
-    @SerialName("is_forwarded") val isForwarded: Boolean = false
+    @SerialName("is_forwarded") val isForwarded: Boolean = false,
+    @SerialName("attachment_path") val attachmentPath: String? = null,
+    @SerialName("attachment_mime") val attachmentMime: String? = null
 )
 
 @Serializable

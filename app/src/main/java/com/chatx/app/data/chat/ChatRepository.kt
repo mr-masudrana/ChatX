@@ -10,6 +10,7 @@ import io.github.jan.supabase.realtime.PostgresAction
 import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.realtime
+import io.github.jan.supabase.storage.storage
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -22,6 +23,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
+import kotlin.time.Duration.Companion.hours
 import java.time.Instant
 import com.chatx.app.data.profile.Profile
 import java.util.UUID
@@ -30,6 +32,9 @@ import javax.inject.Singleton
 
 const val MESSAGE_PAGE_SIZE = 50
 private const val SUBSCRIBE_TIMEOUT_MS = 8_000L
+
+// A column added on the server later must not break live updates in older app versions.
+private val realtimeJson = Json { ignoreUnknownKeys = true }
 
 /**
  * Conversation and message operations. Access rules are enforced by RLS on the server.
@@ -91,24 +96,43 @@ class ChatRepository @Inject constructor(
             }
             .decodeList<Message>()
 
-    /** Inserts the message (optionally as a reply) and returns the stored row. */
+    /**
+     * Inserts the message (optionally as a reply) and returns the stored row.
+     *
+     * [id] is chosen by the app. If an earlier attempt reached the server but its answer was lost,
+     * the retry hits the primary key; the stored row is then returned instead of a duplicate.
+     */
     suspend fun sendMessage(
         conversationId: String,
         body: String,
         replyToId: String? = null,
-        isForwarded: Boolean = false
+        isForwarded: Boolean = false,
+        id: String = UUID.randomUUID().toString()
     ): Message {
-        return client.from("messages")
-            .insert(
-                NewMessage(
-                    conversationId = conversationId,
-                    senderId = currentUserId(),
-                    body = body,
-                    replyToId = replyToId,
-                    isForwarded = isForwarded
-                )
-            ) { select() }
-            .decodeSingle<Message>()
+        return try {
+            client.from("messages")
+                .insert(
+                    NewMessage(
+                        id = id,
+                        conversationId = conversationId,
+                        senderId = currentUserId(),
+                        body = body,
+                        replyToId = replyToId,
+                        isForwarded = isForwarded
+                    )
+                ) { select() }
+                .decodeSingle<Message>()
+        } catch (e: Exception) {
+            if (!isDuplicateKey(e)) throw e
+            client.from("messages")
+                .select { filter { eq("id", id) } }
+                .decodeSingle<Message>()
+        }
+    }
+
+    private fun isDuplicateKey(e: Exception): Boolean {
+        val text = e.message.orEmpty()
+        return text.contains("duplicate key", ignoreCase = true) || text.contains("23505")
     }
 
     /** Changes the text of one of your own messages. Returns the stored row. */
@@ -128,21 +152,26 @@ class ChatRepository @Inject constructor(
             .decodeSingle<Message>()
     }
 
-    /** Deletes one of your own messages for everyone: the text is cleared on the server. */
-    suspend fun deleteMessage(messageId: String): Message {
-        val me = currentUserId()
-        return client.from("messages")
-            .update({
-                set("body", "")
-                set("deleted_at", Instant.now().toString())
-            }) {
-                filter {
-                    eq("id", messageId)
-                    eq("sender_id", me)
-                }
-                select()
+    /**
+     * Deletes one of your own messages for everyone. The server clears the text, the attachment
+     * reference and the pin (see 0012); the attachment file is then removed from storage.
+     * [attachmentPath] is the path the message had before deletion, or null for text messages.
+     */
+    suspend fun deleteMessage(messageId: String, attachmentPath: String? = null): Message {
+        val updated = client.postgrest.rpc(
+            "delete_message",
+            buildJsonObject { put("msg", messageId) }
+        ).decodeAs<Message>()
+
+        if (attachmentPath != null) {
+            try {
+                client.storage.from("attachments").delete(attachmentPath)
+            } catch (e: Exception) {
+                if (e is kotlinx.coroutines.CancellationException) throw e
+                // The message is already deleted for everyone; a leftover file is no longer linked.
             }
-            .decodeSingle<Message>()
+        }
+        return updated
     }
 
     /**
@@ -174,8 +203,8 @@ class ChatRepository @Inject constructor(
             onSubscribed()
             if (!subscribed) throw IllegalStateException("Live updates unavailable")
 
-            val fromInserts = inserts.map { Json.decodeFromJsonElement(Message.serializer(), it.record) }
-            val fromUpdates = updates.map { Json.decodeFromJsonElement(Message.serializer(), it.record) }
+            val fromInserts = inserts.map { realtimeJson.decodeFromJsonElement(Message.serializer(), it.record) }
+            val fromUpdates = updates.map { realtimeJson.decodeFromJsonElement(Message.serializer(), it.record) }
             emitAll(
                 merge(fromInserts, fromUpdates)
                     .filter { it.conversationId == conversationId }
@@ -242,6 +271,29 @@ class ChatRepository @Inject constructor(
             }
         }
     }
+
+    /** Uploads an image to the attachments bucket and posts a message that points to it. */
+    suspend fun sendImage(conversationId: String, bytes: ByteArray): Message {
+        val path = "$conversationId/${UUID.randomUUID()}"
+        client.storage.from("attachments").upload(path, bytes) {
+            upsert = false
+        }
+        return client.from("messages")
+            .insert(
+                NewMessage(
+                    conversationId = conversationId,
+                    senderId = currentUserId(),
+                    body = "",
+                    attachmentPath = path,
+                    attachmentMime = "image/jpeg"
+                )
+            ) { select() }
+            .decodeSingle<Message>()
+    }
+
+    /** A temporary link for showing an attachment. Valid for one hour. */
+    suspend fun signedUrl(path: String): String =
+        client.storage.from("attachments").createSignedUrl(path, 1.hours)
 
     /** Pins or unpins a message. Returns the stored row. Allowed for any member of the chat. */
     suspend fun setPinned(messageId: String, pinned: Boolean): Message =

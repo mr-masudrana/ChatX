@@ -46,7 +46,14 @@ import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.layout.ContentScale
 import androidx.hilt.navigation.compose.hiltViewModel
+import coil.compose.AsyncImage
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.chatx.app.data.chat.Message
@@ -65,11 +72,17 @@ fun ChatScreen(
     val listState = rememberLazyListState()
     val clipboard = LocalClipboardManager.current
 
+    // Photo picker: no storage permission is needed
+    val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) viewModel.sendImage(uri)
+    }
+
     // Dialog targets: tap opens the reaction picker, long press opens the menu
     var reactTarget by remember { mutableStateOf<Message?>(null) }
     var menuTarget by remember { mutableStateOf<Message?>(null) }
     var editTarget by remember { mutableStateOf<Message?>(null) }
     var forwardSource by remember { mutableStateOf<Message?>(null) }
+    var deleteTarget by remember { mutableStateOf<Message?>(null) }
 
     // Tell the ViewModel when the chat is on screen, so incoming messages count as read.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -87,11 +100,13 @@ fun ChatScreen(
 
     // Date headers and the scroll position both use the same rows
     val rows = remember(state.messages) { buildChatRows(state.messages) }
+    // A message the server already confirmed is shown once, not also as "sending".
+    val pendingShown = state.pending.filter { p -> state.messages.none { it.id == p.localId } }
     val lastMessageId = state.messages.lastOrNull()?.id
-    LaunchedEffect(lastMessageId, state.pending.size) {
+    LaunchedEffect(lastMessageId, pendingShown.size) {
         val headerCount = if (state.hasMore) 1 else 0
-        val total = headerCount + rows.size + state.pending.size
-        if (state.messages.size + state.pending.size > 0) {
+        val total = headerCount + rows.size + pendingShown.size
+        if (state.messages.size + pendingShown.size > 0) {
             listState.animateScrollToItem(total - 1)
         }
     }
@@ -151,7 +166,7 @@ fun ChatScreen(
                             menuTarget = null
                         }
                         MenuItem("Delete for everyone") {
-                            viewModel.deleteMessage(message.id)
+                            deleteTarget = message
                             menuTarget = null
                         }
                     }
@@ -159,6 +174,24 @@ fun ChatScreen(
             },
             confirmButton = {
                 TextButton(onClick = { menuTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Delete for everyone: ask first, it cannot be undone
+    deleteTarget?.let { message ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Delete for everyone?") },
+            text = { Text("This message will be removed for both of you. This cannot be undone.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.deleteMessage(message)
+                    deleteTarget = null
+                }) { Text("Delete") }
+            },
+            dismissButton = {
+                TextButton(onClick = { deleteTarget = null }) { Text("Cancel") }
             }
         )
     }
@@ -276,7 +309,7 @@ fun ChatScreen(
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
                 state.isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                state.messages.isEmpty() && state.pending.isEmpty() -> Text(
+                state.messages.isEmpty() && pendingShown.isEmpty() -> Text(
                     text = "No messages yet. Say hello!",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -339,6 +372,8 @@ fun ChatScreen(
                                         null
                                     },
                                     time = formatTime(message.createdAt),
+                                    hasAttachment = message.attachmentPath != null,
+                                    attachmentUrl = message.attachmentPath?.let { state.imageUrls[it] },
                                     onTap = if (deleted) null else ({ reactTarget = message }),
                                     onLongPress = if (deleted) null else ({ menuTarget = message }),
                                     onSwipeReply = if (deleted) null else ({ viewModel.setReplyTo(message) })
@@ -346,7 +381,7 @@ fun ChatScreen(
                             }
                         }
                     }
-                    items(state.pending, key = { it.localId }) { pending ->
+                    items(pendingShown, key = { it.localId }) { pending ->
                         PendingBubble(
                             pending = pending,
                             onRetry = { viewModel.retry(pending.localId) },
@@ -409,6 +444,16 @@ fun ChatScreen(
             )
             Spacer(modifier = Modifier.width(8.dp))
             IconButton(
+                onClick = {
+                    pickImage.launch(
+                        PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
+                    )
+                },
+                enabled = !state.isUploading && state.conversationId != null
+            ) {
+                Icon(Icons.Filled.Image, contentDescription = "Send image")
+            }
+            IconButton(
                 onClick = viewModel::send,
                 enabled = state.draft.isNotBlank() && state.conversationId != null
             ) {
@@ -449,6 +494,8 @@ private fun MessageBubble(
     currentUserId: String?,
     status: String?,
     time: String?,
+    hasAttachment: Boolean,
+    attachmentUrl: String?,
     onTap: (() -> Unit)?,
     onLongPress: (() -> Unit)?,
     onSwipeReply: (() -> Unit)?
@@ -481,6 +528,10 @@ private fun MessageBubble(
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Column {
+                    if (hasAttachment && !deleted) {
+                        ImageAttachment(url = attachmentUrl)
+                        Spacer(modifier = Modifier.size(4.dp))
+                    }
                     if (message.isForwarded && !deleted) {
                         Text(
                             text = "Forwarded",
@@ -625,6 +676,29 @@ private fun PendingBubble(
                 text = "Sending…",
                 style = MaterialTheme.typography.labelSmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+
+@Composable
+private fun ImageAttachment(url: String?) {
+    Box(
+        modifier = Modifier
+            .size(220.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surface),
+        contentAlignment = Alignment.Center
+    ) {
+        if (url == null) {
+            CircularProgressIndicator(modifier = Modifier.size(24.dp))
+        } else {
+            AsyncImage(
+                model = url,
+                contentDescription = "Image",
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.size(220.dp)
             )
         }
     }

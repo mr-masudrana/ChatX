@@ -39,7 +39,7 @@ import com.chatx.app.ui.components.AuthTextField
 @Composable
 fun ChatsScreen(
     modifier: Modifier = Modifier,
-    onOpenChat: (userId: String, name: String) -> Unit = { _, _ -> },
+    onOpenChat: (userId: String, name: String, conversationId: String?) -> Unit = { _, _, _ -> },
     viewModel: ChatsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -102,7 +102,7 @@ fun ChatsScreen(
                         title = conversation.title,
                         subtitle = conversation.lastBody?.take(60)
                             ?: "@${conversation.otherUsername.orEmpty()}",
-                        onClick = { onOpenChat(conversation.otherUserId, conversation.title) }
+                        onClick = { onOpenChat(conversation.otherUserId, conversation.title, conversation.conversationId) }
                     )
                 }
             }
@@ -115,7 +115,7 @@ private fun ColumnScope.SearchSection(
     isSearching: Boolean,
     query: String,
     results: List<Profile>,
-    onOpenChat: (userId: String, name: String) -> Unit
+    onOpenChat: (userId: String, name: String, conversationId: String?) -> Unit
 ) {
     when {
         isSearching -> CenteredPanel { CircularProgressIndicator() }
@@ -135,7 +135,7 @@ private fun ColumnScope.SearchSection(
                 PersonRow(
                     title = title,
                     subtitle = "@${profile.username.orEmpty()}",
-                    onClick = { onOpenChat(profile.id, title) }
+                    onClick = { onOpenChat(profile.id, title, null) }
                 )
             }
         }

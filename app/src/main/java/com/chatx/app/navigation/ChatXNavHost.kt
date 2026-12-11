@@ -67,16 +67,25 @@ fun ChatXNavHost() {
         ) {
             composable(BottomNavItem.Chats.route) {
                 ChatsScreen(
-                    onOpenChat = { userId, name ->
-                        navController.navigate("chat/$userId/${Uri.encode(name)}")
+                    onOpenChat = { userId, name, conversationId ->
+                        val base = "chat/$userId/${Uri.encode(name)}"
+                        // With a known conversation id the chat opens from saved messages, offline too.
+                        navController.navigate(
+                            if (conversationId != null) "$base?conversationId=$conversationId" else base
+                        )
                     }
                 )
             }
             composable(
-                route = "chat/{userId}/{name}",
+                route = "chat/{userId}/{name}?conversationId={conversationId}",
                 arguments = listOf(
                     navArgument("userId") { type = NavType.StringType },
-                    navArgument("name") { type = NavType.StringType }
+                    navArgument("name") { type = NavType.StringType },
+                    navArgument("conversationId") {
+                        type = NavType.StringType
+                        nullable = true
+                        defaultValue = null
+                    }
                 )
             ) { entry ->
                 ChatScreen(

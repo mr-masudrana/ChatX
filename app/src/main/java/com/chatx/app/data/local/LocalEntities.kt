@@ -24,7 +24,9 @@ data class LocalMessage(
     val deletedAt: String? = null,
     val replyToId: String? = null,
     val pinnedAt: String? = null,
-    val isForwarded: Boolean = false
+    val isForwarded: Boolean = false,
+    val attachmentPath: String? = null,
+    val attachmentMime: String? = null
 )
 
 /**
@@ -39,6 +41,20 @@ data class SyncState(
     val syncedUpTo: String
 )
 
+/**
+ * A message the user wrote that the server has not confirmed yet. Kept on disk so it survives
+ * the app being closed. [localId] doubles as the message id on the server (see 0012).
+ */
+@Entity(tableName = "pending_messages", primaryKeys = ["ownerId", "localId"])
+data class PendingLocal(
+    val ownerId: String,
+    val localId: String,
+    val conversationId: String,
+    val body: String,
+    val replyToId: String?,
+    val queuedAt: Long
+)
+
 fun Message.toLocal(ownerId: String) = LocalMessage(
     ownerId = ownerId,
     id = id,
@@ -50,7 +66,9 @@ fun Message.toLocal(ownerId: String) = LocalMessage(
     deletedAt = deletedAt,
     replyToId = replyToId,
     pinnedAt = pinnedAt,
-    isForwarded = isForwarded
+    isForwarded = isForwarded,
+    attachmentPath = attachmentPath,
+    attachmentMime = attachmentMime
 )
 
 fun LocalMessage.toMessage() = Message(
@@ -63,5 +81,7 @@ fun LocalMessage.toMessage() = Message(
     deletedAt = deletedAt,
     replyToId = replyToId,
     pinnedAt = pinnedAt,
-    isForwarded = isForwarded
+    isForwarded = isForwarded,
+    attachmentPath = attachmentPath,
+    attachmentMime = attachmentMime
 )

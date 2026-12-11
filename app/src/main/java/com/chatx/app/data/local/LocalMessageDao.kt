@@ -44,5 +44,20 @@ interface LocalMessageDao {
     suspend fun syncedUpTo(ownerId: String, conversationId: String): String?
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertPending(pending: PendingLocal)
+
+    @Query("DELETE FROM pending_messages WHERE ownerId = :ownerId AND localId = :localId")
+    suspend fun deletePending(ownerId: String, localId: String)
+
+    @Query(
+        """
+        SELECT * FROM pending_messages
+        WHERE ownerId = :ownerId AND conversationId = :conversationId
+        ORDER BY queuedAt ASC
+        """
+    )
+    suspend fun pendingFor(ownerId: String, conversationId: String): List<PendingLocal>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun setSyncState(state: SyncState)
 }

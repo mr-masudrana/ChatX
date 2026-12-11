@@ -1,14 +1,18 @@
 package com.chatx.app.ui.screens.chat
 
+import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
+import android.net.Uri
 import com.chatx.app.data.chat.ChatRepository
+import com.chatx.app.data.media.MediaProcessor
 import com.chatx.app.data.chat.MESSAGE_PAGE_SIZE
 import com.chatx.app.data.chat.Message
 import com.chatx.app.data.chat.ConversationSummary
 import com.chatx.app.data.chat.ReadState
 import com.chatx.app.data.chat.Reaction
 import com.chatx.app.data.local.LocalMessageStore
+import com.chatx.app.data.local.PendingLocal
 import com.chatx.app.ui.base.BaseViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -30,6 +34,14 @@ const val MAX_MESSAGE_LENGTH = 4000
 private const val HEARTBEAT_MILLIS = 60_000L
 private const val PRESENCE_REFRESH_MILLIS = 30_000L
 
+// Reaction removals cannot be pushed reliably by the server, so reactions are also re-read now and then.
+private const val REACTION_REFRESH_MILLIS = 20_000L
+
+// Reconnecting the live channel: wait 2 s, then 4 s, 8 s ... up to 30 s between attempts.
+private const val RECONNECT_MIN_MILLIS = 2_000L
+private const val RECONNECT_MAX_MILLIS = 30_000L
+private const val LIVE_PAUSED_NOTICE = "Live updates paused. Reconnecting..."
+
 // Upper bound for one catch-up run (40 pages x 50 = 2000 missed messages).
 private const val MAX_CATCH_UP_PAGES = 40
 
@@ -38,7 +50,8 @@ data class PendingMessage(
     val localId: String,
     val body: String,
     val failed: Boolean = false,
-    val replyToId: String? = null
+    val replyToId: String? = null,
+    val queuedAt: Long = System.currentTimeMillis()
 )
 
 data class ChatUiState(
@@ -53,6 +66,8 @@ data class ChatUiState(
     val otherReadUpTo: String? = null,
     val forwardTargets: List<ConversationSummary> = emptyList(),
     val otherLastSeen: String? = null,
+    val isUploading: Boolean = false,
+    val imageUrls: Map<String, String> = emptyMap(),
     val hasMore: Boolean = false,
     val isLoadingOlder: Boolean = false,
     val draft: String = "",
@@ -68,10 +83,18 @@ data class ChatUiState(
 class ChatViewModel @Inject constructor(
     private val repository: ChatRepository,
     private val store: LocalMessageStore,
+    private val media: MediaProcessor,
     savedStateHandle: SavedStateHandle
 ) : BaseViewModel<ChatUiState>(ChatUiState()) {
 
     private val otherUserId: String = checkNotNull(savedStateHandle.get<String>("userId"))
+
+    // Passed in by the chat list, so the chat opens without the network. Null when opened from search.
+    private val knownConversationId: String? = savedStateHandle.get<String>("conversationId")
+
+    // Only one sync runs at a time (open, reconnect and resume can overlap).
+    private val syncLock = Mutex()
+    private var initialSyncDone = false
 
     // Messages are sent one at a time, in the order the user typed them.
     private val sendLock = Mutex()
@@ -98,7 +121,8 @@ class ChatViewModel @Inject constructor(
             setState { it.copy(isLoading = true, errorMessage = null, currentUserId = me) }
             try {
                 if (me == null) throw IllegalStateException("Not signed in")
-                val conversationId = repository.getOrCreateConversation(otherUserId)
+                val conversationId = knownConversationId
+                    ?: repository.getOrCreateConversation(otherUserId)
                 setState { it.copy(conversationId = conversationId) }
 
                 observeLocal(me, conversationId)
@@ -107,6 +131,7 @@ class ChatViewModel @Inject constructor(
                 startReactionUpdates(conversationId)
                 startReceiptUpdates(conversationId)
                 startPresence()
+                restorePending(me, conversationId)
                 sync(me, conversationId)
             } catch (e: CancellationException) {
                 throw e
@@ -131,6 +156,7 @@ class ChatViewModel @Inject constructor(
                     messages to (count > messages.size || more)
                 }.collect { (messages, hasMore) ->
                     acknowledgeIfNeeded(me, conversationId, messages)
+                    ensureImageUrls(messages)
                     setState {
                         it.copy(
                             messages = messages,
@@ -149,21 +175,37 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    /** Returns once the realtime channel is subscribed (or has failed), then keeps saving new messages. */
+    /**
+     * Returns once the realtime channel is subscribed (or has failed), then keeps saving new
+     * messages. If the channel drops, it reconnects with a growing delay and, after each
+     * reconnect, catches up on everything that was missed in the meantime.
+     */
     private suspend fun startLiveUpdates(me: String, conversationId: String) {
         val ready = CompletableDeferred<Unit>()
         viewModelScope.launch {
-            try {
-                repository.observeNewMessages(conversationId) { ready.complete(Unit) }
-                    .collect { message -> saveLocally(me, message) }
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                setState {
-                    it.copy(errorMessage = "Live updates unavailable: ${e.javaClass.simpleName}: ${e.message}")
+            var attempt = 0
+            var backoff = RECONNECT_MIN_MILLIS
+            while (true) {
+                val startedAt = System.currentTimeMillis()
+                try {
+                    repository.observeNewMessages(conversationId) {
+                        ready.complete(Unit)
+                        if (attempt > 0) {
+                            viewModelScope.launch { sync(me, conversationId, quiet = true) }
+                        }
+                    }.collect { message -> saveLocally(me, message) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("ChatViewModel", "Live channel failed: ${e::class.simpleName}")
+                    setState { if (it.errorMessage == null) it.copy(errorMessage = LIVE_PAUSED_NOTICE) else it }
                 }
-            } finally {
                 ready.complete(Unit)
+                attempt++
+                // A channel that stayed up for a while was healthy, so start the delays over.
+                if (System.currentTimeMillis() - startedAt > RECONNECT_MAX_MILLIS) backoff = RECONNECT_MIN_MILLIS
+                delay(backoff)
+                backoff = (backoff * 2).coerceAtMost(RECONNECT_MAX_MILLIS)
             }
         }
         ready.await()
@@ -184,7 +226,11 @@ class ChatViewModel @Inject constructor(
      * Brings the device up to date. First time: the newest page. Afterwards: everything newer than
      * the last sync point, page by page, so the stored history never has a hole in the middle.
      */
-    private suspend fun sync(me: String, conversationId: String) {
+    private suspend fun sync(me: String, conversationId: String, quiet: Boolean = false) {
+        syncLock.withLock { doSync(me, conversationId, quiet) }
+    }
+
+    private suspend fun doSync(me: String, conversationId: String, quiet: Boolean) {
         try {
             val syncedUpTo = store.syncedUpTo(me, conversationId)
             if (syncedUpTo == null) {
@@ -207,14 +253,19 @@ class ChatViewModel @Inject constructor(
                 // Unknown whether older messages exist on the server; "Load older" settles it.
                 serverHasMore.value = true
             }
+            initialSyncDone = true
+            // The server was reachable, so a "reconnecting" notice is out of date.
+            setState { if (it.errorMessage == LIVE_PAUSED_NOTICE) it.copy(errorMessage = null) else it }
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
             val message = userMessage(e, "Could not load messages.")
-            setState {
-                it.copy(
-                    errorMessage = if (it.messages.isEmpty()) message else "Showing saved messages. $message"
-                )
+            if (!quiet) {
+                setState {
+                    it.copy(
+                        errorMessage = if (it.messages.isEmpty()) message else "Showing saved messages. $message"
+                    )
+                }
             }
         } finally {
             setState { it.copy(isLoading = false) }
@@ -223,6 +274,12 @@ class ChatViewModel @Inject constructor(
 
     /** Keeps reactions in sync: reloads them whenever a reaction is added or removed in this chat. */
     private fun startReactionUpdates(conversationId: String) {
+        viewModelScope.launch {
+            while (true) {
+                delay(REACTION_REFRESH_MILLIS)
+                if (visible) refreshReactions(conversationId)
+            }
+        }
         viewModelScope.launch {
             try {
                 refreshReactions(conversationId)
@@ -281,6 +338,12 @@ class ChatViewModel @Inject constructor(
         updateHeartbeat(isVisible)
         if (isVisible) viewModelScope.launch { refreshPresence() }
         val conversationId = uiState.value.conversationId ?: return
+        if (isVisible && initialSyncDone) {
+            // Coming back to the chat: pick up anything missed while it was in the background.
+            uiState.value.currentUserId?.let { me ->
+                viewModelScope.launch { sync(me, conversationId, quiet = true) }
+            }
+        }
         val incoming = newestIncoming ?: return
         if (isVisible && incoming != lastRead) {
             lastRead = incoming
@@ -460,6 +523,48 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    /** Compresses the picked image, uploads it, and posts it as a message. */
+    fun sendImage(uri: Uri) {
+        val state = uiState.value
+        val conversationId = state.conversationId ?: return
+        val me = state.currentUserId ?: return
+        viewModelScope.launch {
+            setState { it.copy(isUploading = true, errorMessage = null) }
+            try {
+                val bytes = media.compressForUpload(uri)
+                    ?: throw IllegalStateException("Could not read this image.")
+                val sent = repository.sendImage(conversationId, bytes)
+                saveLocally(me, sent)
+                setState { it.copy(isUploading = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val error = userMessage(e, "Could not send the image.")
+                setState { it.copy(isUploading = false, errorMessage = error) }
+            }
+        }
+    }
+
+    /** Fetches a temporary link for each attachment that is not yet known. */
+    private fun ensureImageUrls(messages: List<Message>) {
+        val known = uiState.value.imageUrls
+        val missing = messages.mapNotNull { it.attachmentPath }
+            .filter { it !in known }
+            .distinct()
+        for (path in missing) {
+            viewModelScope.launch {
+                try {
+                    val url = repository.signedUrl(path)
+                    setState { state -> state.copy(imageUrls = state.imageUrls + (path to url)) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // The placeholder stays. It is retried the next time messages load.
+                }
+            }
+        }
+    }
+
     fun loadOlder() {
         val state = uiState.value
         val conversationId = state.conversationId ?: return
@@ -517,6 +622,40 @@ class ChatViewModel @Inject constructor(
 
     fun discard(localId: String) {
         setState { state -> state.copy(pending = state.pending.filterNot { it.localId == localId }) }
+        val me = uiState.value.currentUserId ?: return
+        viewModelScope.launch { runCatchingStore { store.removePending(me, localId) } }
+    }
+
+    /** Messages written earlier but never confirmed (app closed, no network): send them again. */
+    private suspend fun restorePending(me: String, conversationId: String) {
+        val stored = try {
+            store.loadPending(me, conversationId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            emptyList()
+        }
+        for (item in stored) {
+            deliver(
+                conversationId,
+                PendingMessage(
+                    localId = item.localId,
+                    body = item.body,
+                    replyToId = item.replyToId,
+                    queuedAt = item.queuedAt
+                )
+            )
+        }
+    }
+
+    private suspend fun runCatchingStore(block: suspend () -> Unit) {
+        try {
+            block()
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The pending copy is best-effort; sending itself does not depend on it.
+        }
     }
 
     /** Changes the text of one of your own messages. The stored row is saved locally on success. */
@@ -537,10 +676,10 @@ class ChatViewModel @Inject constructor(
     }
 
     /** Deletes one of your own messages for everyone. The cleared row is saved locally on success. */
-    fun deleteMessage(messageId: String) {
+    fun deleteMessage(message: Message) {
         viewModelScope.launch {
             try {
-                val updated = repository.deleteMessage(messageId)
+                val updated = repository.deleteMessage(message.id, message.attachmentPath)
                 uiState.value.currentUserId?.let { saveLocally(it, updated) }
             } catch (e: CancellationException) {
                 throw e
@@ -560,11 +699,29 @@ class ChatViewModel @Inject constructor(
             )
         }
         viewModelScope.launch {
+            val me = uiState.value.currentUserId
+            if (me != null) {
+                // Written to disk first, so the message is not lost if the app is closed now.
+                runCatchingStore {
+                    store.savePending(
+                        PendingLocal(me, message.localId, conversationId, message.body, message.replyToId, message.queuedAt)
+                    )
+                }
+            }
             try {
                 val sent = sendLock.withLock {
-                    repository.sendMessage(conversationId, message.body, message.replyToId)
+                    // The local id is also the server id: a retry can never create a duplicate.
+                    repository.sendMessage(
+                        conversationId = conversationId,
+                        body = message.body,
+                        replyToId = message.replyToId,
+                        id = message.localId
+                    )
                 }
-                uiState.value.currentUserId?.let { saveLocally(it, sent) }
+                if (me != null) {
+                    saveLocally(me, sent)
+                    runCatchingStore { store.removePending(me, message.localId) }
+                }
                 setState { state ->
                     state.copy(pending = state.pending.filterNot { it.localId == message.localId })
                 }

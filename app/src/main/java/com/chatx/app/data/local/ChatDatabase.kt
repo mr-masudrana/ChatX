@@ -12,8 +12,8 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * copy of a conversation, so every schema change needs a real migration.
  */
 @Database(
-    entities = [LocalMessage::class, SyncState::class],
-    version = 4,
+    entities = [LocalMessage::class, SyncState::class, PendingLocal::class],
+    version = 6,
     exportSchema = false
 )
 abstract class ChatDatabase : RoomDatabase() {
@@ -32,6 +32,26 @@ abstract class ChatDatabase : RoomDatabase() {
         val MIGRATION_2_3 = object : Migration(2, 3) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE messages ADD COLUMN replyToId TEXT")
+            }
+        }
+
+        /** Stores attachment paths for image messages. Existing history is kept. */
+        val MIGRATION_4_5 = object : Migration(4, 5) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN attachmentPath TEXT")
+                db.execSQL("ALTER TABLE messages ADD COLUMN attachmentMime TEXT")
+            }
+        }
+
+        /** Adds the queue of messages that were written but not yet confirmed by the server. */
+        val MIGRATION_5_6 = object : Migration(5, 6) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS pending_messages (" +
+                        "ownerId TEXT NOT NULL, localId TEXT NOT NULL, conversationId TEXT NOT NULL, " +
+                        "body TEXT NOT NULL, replyToId TEXT, queuedAt INTEGER NOT NULL, " +
+                        "PRIMARY KEY(ownerId, localId))"
+                )
             }
         }
 

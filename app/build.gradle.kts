@@ -30,8 +30,8 @@ android {
         applicationId = "com.chatx.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 17
-        versionName = "0.17.0"
+        versionCode = 20
+        versionName = "0.20.0"
 
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")
@@ -89,6 +89,9 @@ dependencies {
     implementation(libs.supabase.auth)
     implementation(libs.supabase.postgrest)
     implementation(libs.supabase.realtime)
+    implementation(libs.supabase.storage)
+    // Image loading for chat attachments
+    implementation(libs.coil.compose)
     implementation(libs.ktor.client.android)
 
     // Encrypted storage for the auth session and the database key

@@ -19,7 +19,9 @@ object ChatDatabaseFactory {
                     .addMigrations(
                         ChatDatabase.MIGRATION_1_2,
                         ChatDatabase.MIGRATION_2_3,
-                        ChatDatabase.MIGRATION_3_4
+                        ChatDatabase.MIGRATION_3_4,
+                        ChatDatabase.MIGRATION_4_5,
+                        ChatDatabase.MIGRATION_5_6
                     )
                     .build()
             }

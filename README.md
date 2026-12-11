@@ -41,22 +41,25 @@ ChatX হলো একটি modern, secure messaging ও communication Android 
 
 ### ⬜ বাকি রয়েছে
 
+> **ক্রম পরিবর্তন:** Phase 8 (E2EE) এখন Phase 4-এর পরে করা হবে। নতুন ক্রম: Phase 4 → Phase 8 → Phase 5 → Phase 6 → Phase 7 → Phase 9 → Phase 10।
+
 **Phase 3 (বাকি অংশ)**
 - Message actions (reply, edit, delete, forward, reactions)
 - Delivery ও read receipts
 
 **Phase 4: Media Sharing**
-- Supabase Storage (private bucket `attachments`, migration `0005`), শুধু **এনক্রিপ্টেড** blob আপলোড
-- Image, video, document, audio, voice message: ডিভাইসে encrypt করে আপলোড, key যায় E2EE মেসেজের ভেতরে
+- Supabase Storage (private bucket `attachments`, migration `0005`)
+- Image, video, document, audio, voice message upload ও দেখা
+- ⚠️ এই ধাপে ফাইল প্রথমে **plaintext** হিসেবে সংরক্ষিত হবে। Phase 8-এ এনক্রিপশন চালু হলে নতুন ফাইল encrypt হবে; আগের ফাইলগুলো migrate বা মুছতে হবে।
+
+**Phase 8: Encryption ও Message Lifecycle**
+- End-to-End Encryption (E2EE): Signal Protocol (libsignal), device identity, key management
+- Delivery acknowledgment ও server-side payload deletion (নিচে "Encryption ও Retention নীতি" দেখুন)
 
 **Phase 5: Groups** ও **Phase 6: Channels**
 
 **Phase 7: Status ও Privacy**
 - 24-hour status, privacy controls, blocking ও reporting, two-step verification
-
-**Phase 8: Encryption ও Message Lifecycle**
-- End-to-End Encryption (E2EE): Signal Protocol (libsignal), device identity, key management
-- Delivery acknowledgment ও server-side payload deletion (নিচে "Encryption ও Retention নীতি" দেখুন)
 
 **Phase 9: Calling ও SIP**
 - WebRTC signaling, STUN/TURN, voice/video call
@@ -183,9 +186,9 @@ export SUPABASE_ANON_KEY="your-anon-public-key"
 
 ## পরবর্তী ধাপ
 
-1. **ধাপ ২ (E2EE টেক্সট):** libsignal দিয়ে ১-টু-১ এনক্রিপশন; সার্ভারে শুধু ciphertext; প্রাপক লোকালি সংরক্ষণ করলে সার্ভারের কপি মোছা; ৩০ দিনের purge (`pg_cron`)।
-2. এনক্রিপ্টেড মিডিয়া ও ভয়েস (Supabase Storage + scheduled Edge Function দিয়ে ফাইল purge)।
-3. গ্রুপ (Sender Keys), তারপর কল।
+1. **Phase 4 (মিডিয়া, plaintext-first):** ছবি, ভিডিও, ফাইল ও ভয়েস পাঠানো।
+2. **Phase 8 (E2EE টেক্সট ও মিডিয়া):** libsignal দিয়ে ১-টু-১ এনক্রিপশন; সার্ভারে শুধু ciphertext; প্রাপক লোকালি সংরক্ষণ করলে সার্ভারের কপি মোছা; ৩০ দিনের purge (`pg_cron`); এনক্রিপ্টেড মিডিয়ায় আগের plaintext ফাইল migrate।
+3. **Phase 5 (গ্রুপ, Sender Keys)**, তারপর **Phase 6 (চ্যানেল)**।
 4. Offline-first chat list (কনভার্সেশনের তালিকা এখনো সার্ভার থেকে আসে, তাই অফলাইনে চ্যাট খোলা যায় না)।
 5. Release signing ও minify (Phase 10)।
 
