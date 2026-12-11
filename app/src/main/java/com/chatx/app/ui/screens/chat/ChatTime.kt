@@ -36,7 +36,7 @@ fun parseCreatedAt(value: String): ZonedDateTime? = try {
 
 /** The time of day, for example "14:05". Null if the value cannot be read. */
 fun formatTime(createdAt: String): String? =
-    parseCreatedAt(createdAt)?.format(DateTimeFormatter.ofPattern("HH:mm", Locale.ENGLISH))
+    parseCreatedAt(createdAt)?.format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH))
 
 /** "Today", "Yesterday", the weekday for the last week, otherwise the full date. */
 fun dateLabel(date: LocalDate, today: LocalDate): String = when {

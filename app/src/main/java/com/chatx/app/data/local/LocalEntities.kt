@@ -22,7 +22,9 @@ data class LocalMessage(
     val createdAt: String,
     val editedAt: String? = null,
     val deletedAt: String? = null,
-    val replyToId: String? = null
+    val replyToId: String? = null,
+    val pinnedAt: String? = null,
+    val isForwarded: Boolean = false
 )
 
 /**
@@ -46,7 +48,9 @@ fun Message.toLocal(ownerId: String) = LocalMessage(
     createdAt = createdAt,
     editedAt = editedAt,
     deletedAt = deletedAt,
-    replyToId = replyToId
+    replyToId = replyToId,
+    pinnedAt = pinnedAt,
+    isForwarded = isForwarded
 )
 
 fun LocalMessage.toMessage() = Message(
@@ -57,5 +61,7 @@ fun LocalMessage.toMessage() = Message(
     createdAt = createdAt,
     editedAt = editedAt,
     deletedAt = deletedAt,
-    replyToId = replyToId
+    replyToId = replyToId,
+    pinnedAt = pinnedAt,
+    isForwarded = isForwarded
 )

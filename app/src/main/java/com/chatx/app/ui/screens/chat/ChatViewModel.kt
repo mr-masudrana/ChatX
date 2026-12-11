@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.chatx.app.data.chat.ChatRepository
 import com.chatx.app.data.chat.MESSAGE_PAGE_SIZE
 import com.chatx.app.data.chat.Message
+import com.chatx.app.data.chat.ConversationSummary
 import com.chatx.app.data.chat.ReadState
 import com.chatx.app.data.chat.Reaction
 import com.chatx.app.data.local.LocalMessageStore
@@ -16,6 +17,8 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -23,6 +26,9 @@ import java.util.UUID
 import javax.inject.Inject
 
 const val MAX_MESSAGE_LENGTH = 4000
+
+private const val HEARTBEAT_MILLIS = 60_000L
+private const val PRESENCE_REFRESH_MILLIS = 30_000L
 
 // Upper bound for one catch-up run (40 pages x 50 = 2000 missed messages).
 private const val MAX_CATCH_UP_PAGES = 40
@@ -45,6 +51,8 @@ data class ChatUiState(
     val reactions: Map<String, List<Reaction>> = emptyMap(),
     val otherDeliveredUpTo: String? = null,
     val otherReadUpTo: String? = null,
+    val forwardTargets: List<ConversationSummary> = emptyList(),
+    val otherLastSeen: String? = null,
     val hasMore: Boolean = false,
     val isLoadingOlder: Boolean = false,
     val draft: String = "",
@@ -98,6 +106,7 @@ class ChatViewModel @Inject constructor(
                 startLiveUpdates(me, conversationId)
                 startReactionUpdates(conversationId)
                 startReceiptUpdates(conversationId)
+                startPresence()
                 sync(me, conversationId)
             } catch (e: CancellationException) {
                 throw e
@@ -151,7 +160,7 @@ class ChatViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 setState {
-                    it.copy(errorMessage = "Live updates are unavailable. Reopen the chat to refresh.")
+                    it.copy(errorMessage = "Live updates unavailable: ${e.javaClass.simpleName}: ${e.message}")
                 }
             } finally {
                 ready.complete(Unit)
@@ -184,7 +193,7 @@ class ChatViewModel @Inject constructor(
                 latest.lastOrNull()?.let { store.markSynced(me, conversationId, it.createdAt) }
                 serverHasMore.value = latest.size >= MESSAGE_PAGE_SIZE
             } else {
-                var cursor: String = syncedUpTo
+                var cursor = syncedUpTo
                 var pages = 0
                 while (pages < MAX_CATCH_UP_PAGES) {
                     val page = repository.loadNewerMessages(conversationId, cursor)
@@ -269,6 +278,8 @@ class ChatViewModel @Inject constructor(
     /** Called by the screen when it is shown (true) or hidden (false). */
     fun setVisible(isVisible: Boolean) {
         visible = isVisible
+        updateHeartbeat(isVisible)
+        if (isVisible) viewModelScope.launch { refreshPresence() }
         val conversationId = uiState.value.conversationId ?: return
         val incoming = newestIncoming ?: return
         if (isVisible && incoming != lastRead) {
@@ -349,6 +360,103 @@ class ChatViewModel @Inject constructor(
             throw e
         } catch (e: Exception) {
             // Keep the labels already on screen.
+        }
+    }
+
+    /** Loads the chats a message can be forwarded to. */
+    fun loadForwardTargets() {
+        viewModelScope.launch {
+            try {
+                val targets = repository.listConversations()
+                setState { it.copy(forwardTargets = targets) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val error = userMessage(e, "Could not load chats.")
+                setState { it.copy(errorMessage = error) }
+            }
+        }
+    }
+
+    /** Sends a copy of the message to another chat, marked as forwarded. */
+    fun forward(message: Message, targetConversationId: String) {
+        if (message.deletedAt != null || message.body.isBlank()) return
+        viewModelScope.launch {
+            try {
+                repository.sendMessage(
+                    conversationId = targetConversationId,
+                    body = message.body,
+                    isForwarded = true
+                )
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val error = userMessage(e, "Could not forward the message.")
+                setState { it.copy(errorMessage = error) }
+            }
+        }
+    }
+
+    /** Pins the message if it is not pinned, otherwise unpins it. The change is saved locally. */
+    fun togglePin(message: Message) {
+        val me = uiState.value.currentUserId ?: return
+        val pin = message.pinnedAt == null
+        viewModelScope.launch {
+            try {
+                val updated = repository.setPinned(message.id, pin)
+                saveLocally(me, updated)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val error = userMessage(e, "Could not change the pin.")
+                setState { it.copy(errorMessage = error) }
+            }
+        }
+    }
+
+    private var heartbeat: Job? = null
+
+    /** While the chat is on screen, tells the server every minute that this user is active. */
+    private fun updateHeartbeat(isVisible: Boolean) {
+        if (isVisible) {
+            if (heartbeat == null) {
+                heartbeat = viewModelScope.launch {
+                    while (true) {
+                        try {
+                            repository.touchLastSeen()
+                        } catch (e: CancellationException) {
+                            throw e
+                        } catch (e: Exception) {
+                            // Presence is optional. Try again on the next beat.
+                        }
+                        delay(HEARTBEAT_MILLIS)
+                    }
+                }
+            }
+        } else {
+            heartbeat?.cancel()
+            heartbeat = null
+        }
+    }
+
+    /** Refreshes the other person's online status and last seen time. */
+    private fun startPresence() {
+        viewModelScope.launch {
+            while (true) {
+                refreshPresence()
+                delay(PRESENCE_REFRESH_MILLIS)
+            }
+        }
+    }
+
+    private suspend fun refreshPresence() {
+        try {
+            val lastSeen = repository.loadLastSeen(otherUserId)
+            setState { it.copy(otherLastSeen = lastSeen) }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Keep the status already shown.
         }
     }
 

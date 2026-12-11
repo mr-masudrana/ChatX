@@ -9,5 +9,6 @@ data class Profile(
     val username: String? = null,
     @SerialName("display_name") val displayName: String = "",
     val bio: String = "",
-    @SerialName("avatar_url") val avatarUrl: String? = null
+    @SerialName("avatar_url") val avatarUrl: String? = null,
+    @SerialName("last_seen_at") val lastSeenAt: String? = null
 )

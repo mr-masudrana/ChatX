@@ -23,6 +23,7 @@ import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import java.time.Instant
+import com.chatx.app.data.profile.Profile
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -91,14 +92,20 @@ class ChatRepository @Inject constructor(
             .decodeList<Message>()
 
     /** Inserts the message (optionally as a reply) and returns the stored row. */
-    suspend fun sendMessage(conversationId: String, body: String, replyToId: String? = null): Message {
+    suspend fun sendMessage(
+        conversationId: String,
+        body: String,
+        replyToId: String? = null,
+        isForwarded: Boolean = false
+    ): Message {
         return client.from("messages")
             .insert(
                 NewMessage(
                     conversationId = conversationId,
                     senderId = currentUserId(),
                     body = body,
-                    replyToId = replyToId
+                    replyToId = replyToId,
+                    isForwarded = isForwarded
                 )
             ) { select() }
             .decodeSingle<Message>()
@@ -150,7 +157,7 @@ class ChatRepository @Inject constructor(
         conversationId: String,
         onSubscribed: suspend () -> Unit = {}
     ): Flow<Message> = flow {
-        val channel = client.realtime.channel("messages-$conversationId")
+        val channel = client.realtime.channel("messages-$conversationId-${UUID.randomUUID()}")
         val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
             table = "messages"
             filter("conversation_id", FilterOperator.EQ, conversationId)
@@ -236,6 +243,30 @@ class ChatRepository @Inject constructor(
         }
     }
 
+    /** Pins or unpins a message. Returns the stored row. Allowed for any member of the chat. */
+    suspend fun setPinned(messageId: String, pinned: Boolean): Message =
+        client.postgrest.rpc(
+            "set_message_pinned",
+            buildJsonObject {
+                put("msg", messageId)
+                put("pinned", pinned)
+            }
+        ).decodeAs<Message>()
+
+    /** The other person's last-seen time, or null. Visible only to chat partners (RLS). */
+    suspend fun loadLastSeen(userId: String): String? =
+        client.from("profiles")
+            .select {
+                filter { eq("id", userId) }
+            }
+            .decodeSingle<Profile>()
+            .lastSeenAt
+
+    /** Records that the signed-in user is active right now. */
+    suspend fun touchLastSeen() {
+        client.postgrest.rpc("touch_last_seen", buildJsonObject { })
+    }
+
     /** Both members' delivery and read cursors for the conversation. RLS limits them to members. */
     suspend fun loadReadStates(conversationId: String): List<ReadState> =
         client.from("conversation_read_state")
@@ -297,7 +328,7 @@ class ChatRepository @Inject constructor(
      * The chat list uses it to refresh. RLS means only the user's own conversations trigger it.
      */
     fun observeMessageActivity(): Flow<Unit> = flow {
-        val channel = client.realtime.channel("chat-list")
+        val channel = client.realtime.channel("chat-list-${UUID.randomUUID()}")
         val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
             table = "messages"
         }

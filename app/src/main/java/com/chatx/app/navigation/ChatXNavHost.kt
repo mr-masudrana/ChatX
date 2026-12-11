@@ -31,10 +31,12 @@ fun ChatXNavHost() {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
+    // Hide the bottom tabs inside a chat
+    val showBottomBar = currentDestination?.route?.startsWith("chat/") != true
 
     Scaffold(
         bottomBar = {
-            NavigationBar {
+            if (showBottomBar) NavigationBar {
                 BottomNavItem.entries.forEach { item ->
                     val selected = currentDestination?.hierarchy?.any {
                         it.route == item.route

@@ -12,7 +12,9 @@ data class Message(
     @SerialName("created_at") val createdAt: String,
     @SerialName("edited_at") val editedAt: String? = null,
     @SerialName("deleted_at") val deletedAt: String? = null,
-    @SerialName("reply_to_id") val replyToId: String? = null
+    @SerialName("reply_to_id") val replyToId: String? = null,
+    @SerialName("pinned_at") val pinnedAt: String? = null,
+    @SerialName("is_forwarded") val isForwarded: Boolean = false
 )
 
 @Serializable
@@ -20,7 +22,8 @@ data class NewMessage(
     @SerialName("conversation_id") val conversationId: String,
     @SerialName("sender_id") val senderId: String,
     val body: String,
-    @SerialName("reply_to_id") val replyToId: String? = null
+    @SerialName("reply_to_id") val replyToId: String? = null,
+    @SerialName("is_forwarded") val isForwarded: Boolean = false
 )
 
 @Serializable

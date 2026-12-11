@@ -16,7 +16,11 @@ object ChatDatabaseFactory {
                 System.loadLibrary("sqlcipher")
                 Room.databaseBuilder(app, ChatDatabase::class.java, DB_NAME)
                     .openHelperFactory(SupportOpenHelperFactory(key.bytes))
-                    .addMigrations(ChatDatabase.MIGRATION_1_2, ChatDatabase.MIGRATION_2_3)
+                    .addMigrations(
+                        ChatDatabase.MIGRATION_1_2,
+                        ChatDatabase.MIGRATION_2_3,
+                        ChatDatabase.MIGRATION_3_4
+                    )
                     .build()
             }
             // No secure key storage: keep history in memory only, never in a readable file.

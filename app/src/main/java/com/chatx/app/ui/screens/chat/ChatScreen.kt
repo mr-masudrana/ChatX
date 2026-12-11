@@ -1,7 +1,8 @@
 package com.chatx.app.ui.screens.chat
 
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,7 +39,9 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalLifecycleOwner
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -50,6 +53,7 @@ import com.chatx.app.data.chat.Message
 import com.chatx.app.data.chat.QUICK_REACTIONS
 import com.chatx.app.data.chat.Reaction
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen(
     title: String,
@@ -58,10 +62,13 @@ fun ChatScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val listState = rememberLazyListState()
+    val clipboard = LocalClipboardManager.current
 
-    // The message the user tapped, and the one being edited.
-    var actionTarget by remember { mutableStateOf<Message?>(null) }
+    // Dialog targets: tap opens the reaction picker, long press opens the menu
+    var reactTarget by remember { mutableStateOf<Message?>(null) }
+    var menuTarget by remember { mutableStateOf<Message?>(null) }
     var editTarget by remember { mutableStateOf<Message?>(null) }
+    var forwardSource by remember { mutableStateOf<Message?>(null) }
 
     // Tell the ViewModel when the chat is on screen, so incoming messages count as read.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -77,8 +84,7 @@ fun ChatScreen(
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    // Scroll to the bottom when a new message arrives or is sent. Loading older
-    // messages changes neither, so it does not pull the user back down.
+    // Date headers and the scroll position both use the same rows
     val rows = remember(state.messages) { buildChatRows(state.messages) }
     val lastMessageId = state.messages.lastOrNull()?.id
     LaunchedEffect(lastMessageId, state.pending.size) {
@@ -89,43 +95,94 @@ fun ChatScreen(
         }
     }
 
-    // Menu for a message: reactions, reply, and (for your own messages) edit and delete
-    actionTarget?.let { message ->
-        val isMine = message.senderId == state.currentUserId
+    // Tap: emoji picker
+    reactTarget?.let { message ->
         AlertDialog(
-            onDismissRequest = { actionTarget = null },
-            title = { Text("Message") },
+            onDismissRequest = { reactTarget = null },
+            title = { Text("React") },
             text = {
-                Column {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        QUICK_REACTIONS.forEach { emoji ->
-                            TextButton(onClick = {
-                                viewModel.toggleReaction(message.id, emoji)
-                                actionTarget = null
-                            }) { Text(emoji) }
-                        }
-                    }
-                    TextButton(onClick = {
-                        viewModel.setReplyTo(message)
-                        actionTarget = null
-                    }) { Text("Reply") }
-                    if (isMine) {
+                Row(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalArrangement = Arrangement.SpaceEvenly
+                ) {
+                    QUICK_REACTIONS.forEach { emoji ->
                         TextButton(onClick = {
-                            editTarget = message
-                            actionTarget = null
-                        }) { Text("Edit") }
-                        TextButton(onClick = {
-                            viewModel.deleteMessage(message.id)
-                            actionTarget = null
-                        }) { Text("Delete for everyone") }
+                            viewModel.toggleReaction(message.id, emoji)
+                            reactTarget = null
+                        }) { Text(emoji) }
                     }
                 }
             },
             confirmButton = {
-                TextButton(onClick = { actionTarget = null }) { Text("Cancel") }
+                TextButton(onClick = { reactTarget = null }) { Text("Close") }
+            }
+        )
+    }
+
+    // Long press: menu
+    menuTarget?.let { message ->
+        val isMine = message.senderId == state.currentUserId
+        AlertDialog(
+            onDismissRequest = { menuTarget = null },
+            title = { Text("Message") },
+            text = {
+                Column {
+                    MenuItem("Reply") {
+                        viewModel.setReplyTo(message)
+                        menuTarget = null
+                    }
+                    MenuItem("Forward") {
+                        forwardSource = message
+                        viewModel.loadForwardTargets()
+                        menuTarget = null
+                    }
+                    MenuItem(if (message.pinnedAt != null) "Unpin" else "Pin") {
+                        viewModel.togglePin(message)
+                        menuTarget = null
+                    }
+                    MenuItem("Copy") {
+                        clipboard.setText(AnnotatedString(message.body))
+                        menuTarget = null
+                    }
+                    if (isMine) {
+                        MenuItem("Edit") {
+                            editTarget = message
+                            menuTarget = null
+                        }
+                        MenuItem("Delete for everyone") {
+                            viewModel.deleteMessage(message.id)
+                            menuTarget = null
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { menuTarget = null }) { Text("Cancel") }
+            }
+        )
+    }
+
+    // Forward: choose a chat
+    forwardSource?.let { source ->
+        AlertDialog(
+            onDismissRequest = { forwardSource = null },
+            title = { Text("Forward to") },
+            text = {
+                if (state.forwardTargets.isEmpty()) {
+                    Text("No other chats yet. Start a chat from Search first.")
+                } else {
+                    Column {
+                        state.forwardTargets.forEach { target ->
+                            MenuItem(target.title) {
+                                viewModel.forward(source, target.conversationId)
+                                forwardSource = null
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = { forwardSource = null }) { Text("Cancel") }
             }
         )
     }
@@ -169,11 +226,49 @@ fun ChatScreen(
         ) {
             TextButton(onClick = onBack) { Text("Back") }
             Spacer(modifier = Modifier.width(8.dp))
-            Text(
-                text = title,
-                style = MaterialTheme.typography.titleLarge,
-                color = MaterialTheme.colorScheme.onSurface
-            )
+            Column {
+                Text(
+                    text = title,
+                    style = MaterialTheme.typography.titleLarge,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+                presenceLabel(state.otherLastSeen)?.let { label ->
+                    Text(
+                        text = label,
+                        style = MaterialTheme.typography.labelMedium,
+                        color = if (label == "Online") MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            }
+        }
+
+        // Latest pinned message
+        state.messages.lastOrNull { it.pinnedAt != null && it.deletedAt == null }?.let { pinned ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp, vertical = 4.dp)
+                    .background(MaterialTheme.colorScheme.surfaceVariant, RoundedCornerShape(12.dp))
+                    .padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = "Pinned",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Text(
+                        text = pinned.body,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+                TextButton(onClick = { viewModel.togglePin(pinned) }) { Text("Unpin") }
+            }
         }
 
         // Messages
@@ -228,10 +323,13 @@ fun ChatScreen(
                                 val quoted = message.replyToId?.let { id ->
                                     state.messages.firstOrNull { it.id == id }
                                 }
+                                val deleted = message.deletedAt != null
                                 MessageBubble(
                                     message = message,
                                     isMine = isMine,
-                                    quoteText = message.replyToId?.let { quoted?.let { previewText(it) } ?: "Replied message" },
+                                    quoteText = message.replyToId?.let {
+                                        quoted?.let { previewText(it) } ?: "Replied message"
+                                    },
                                     reactions = state.reactions[message.id].orEmpty(),
                                     currentUserId = state.currentUserId,
                                     status = if (message.id == lastOwnId) {
@@ -240,11 +338,9 @@ fun ChatScreen(
                                         null
                                     },
                                     time = formatTime(message.createdAt),
-                                    onClick = if (message.deletedAt == null) {
-                                        { actionTarget = message }
-                                    } else {
-                                        null
-                                    }
+                                    onTap = if (deleted) null else ({ reactTarget = message }),
+                                    onLongPress = if (deleted) null else ({ menuTarget = message }),
+                                    onSwipeReply = if (deleted) null else ({ viewModel.setReplyTo(message) })
                                 )
                             }
                         }
@@ -321,6 +417,13 @@ fun ChatScreen(
     }
 }
 
+@Composable
+private fun MenuItem(label: String, onClick: () -> Unit) {
+    TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
+        Text(label)
+    }
+}
+
 /** A short text for a message, used in reply previews. */
 private fun previewText(message: Message): String =
     if (message.deletedAt != null) "This message was deleted" else message.body.take(80)
@@ -335,6 +438,7 @@ private fun receiptStatus(message: Message, deliveredUpTo: String?, readUpTo: St
     else -> "Sent"
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
     message: Message,
@@ -344,9 +448,12 @@ private fun MessageBubble(
     currentUserId: String?,
     status: String?,
     time: String?,
-    onClick: (() -> Unit)?
+    onTap: (() -> Unit)?,
+    onLongPress: (() -> Unit)?,
+    onSwipeReply: (() -> Unit)?
 ) {
     val deleted = message.deletedAt != null
+    SwipeToReply(enabled = onSwipeReply != null, onReply = { onSwipeReply?.invoke() }) {
     Row(
         modifier = Modifier.fillMaxWidth(),
         horizontalArrangement = if (isMine) Arrangement.End else Arrangement.Start
@@ -363,10 +470,25 @@ private fun MessageBubble(
                         },
                         shape = RoundedCornerShape(16.dp)
                     )
-                    .then(if (onClick != null) Modifier.clickable(onClick = onClick) else Modifier)
+                    .then(
+                        if (onTap != null && onLongPress != null) {
+                            Modifier.combinedClickable(onClick = onTap, onLongClick = onLongPress)
+                        } else {
+                            Modifier
+                        }
+                    )
                     .padding(horizontal = 12.dp, vertical = 8.dp)
             ) {
                 Column {
+                    if (message.isForwarded && !deleted) {
+                        Text(
+                            text = "Forwarded",
+                            style = MaterialTheme.typography.labelSmall,
+                            fontStyle = FontStyle.Italic,
+                            color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                     if (quoteText != null && !deleted) {
                         Text(
                             text = quoteText,
@@ -437,6 +559,13 @@ private fun MessageBubble(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
+                if (!deleted && message.pinnedAt != null) {
+                    Text(
+                        text = "Pinned",
+                        style = MaterialTheme.typography.labelSmall,
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                }
                 if (status != null) {
                     Text(
                         text = status,
@@ -447,6 +576,7 @@ private fun MessageBubble(
                 }
             }
         }
+    }
     }
 }
 
