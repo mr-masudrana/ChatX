@@ -39,3 +39,23 @@ jobs:
         with:
           name: chatx-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
+      # Diagnostic: prints the exact libsignal class signatures used by the build,
+      # so the Signal store can be matched to the real API. Runs even if the build failed.
+      - name: Dump libsignal API (diagnostic)
+        if: always()
+        run: |
+          AAR=$(find ~/.gradle -name "libsignal-android-*.aar" | head -1)
+          echo "AAR: $AAR"
+          mkdir -p /tmp/ls && cd /tmp/ls
+          unzip -o -q "$AAR" classes.jar
+          unzip -o -q classes.jar
+          for c in org.signal.libsignal.protocol.state.SignalProtocolStore \
+                   org.signal.libsignal.protocol.state.IdentityKeyStore \
+                   org.signal.libsignal.protocol.state.PreKeyStore \
+                   org.signal.libsignal.protocol.state.SignedPreKeyStore \
+                   org.signal.libsignal.protocol.state.SessionStore \
+                   org.signal.libsignal.protocol.SessionBuilder \
+                   org.signal.libsignal.protocol.state.PreKeyBundle; do
+            echo "===== $c"
+            javap -cp . "$c" 2>&1 || echo "(not found)"
+          done
