@@ -46,9 +46,12 @@ jobs:
         run: |
           AAR=$(find ~/.gradle -name "libsignal-android-*.aar" | head -1)
           echo "AAR: $AAR"
-          mkdir -p /tmp/ls && cd /tmp/ls
-          unzip -o -q "$AAR" classes.jar
-          unzip -o -q classes.jar
+          rm -rf /tmp/ls && mkdir -p /tmp/ls && cd /tmp/ls
+          unzip -o -q "$AAR" -d aar
+          JAR=$(find aar -name "classes.jar" | head -1)
+          echo "JAR: $JAR"
+          echo "===== classes whose names end with Store / Builder / Bundle"
+          unzip -l "$JAR" | grep -E "(Store|SessionBuilder|PreKeyBundle)\.class" || true
           for c in org.signal.libsignal.protocol.state.SignalProtocolStore \
                    org.signal.libsignal.protocol.state.IdentityKeyStore \
                    org.signal.libsignal.protocol.state.PreKeyStore \
@@ -57,5 +60,5 @@ jobs:
                    org.signal.libsignal.protocol.SessionBuilder \
                    org.signal.libsignal.protocol.state.PreKeyBundle; do
             echo "===== $c"
-            javap -cp . "$c" 2>&1 || echo "(not found)"
+            javap -cp "$JAR" "$c" 2>&1 || echo "(not found)"
           done
