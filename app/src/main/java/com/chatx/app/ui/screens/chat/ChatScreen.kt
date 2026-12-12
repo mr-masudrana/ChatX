@@ -4,6 +4,7 @@ import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
@@ -598,25 +599,18 @@ fun ChatScreen(
 
             // Appears when the user has scrolled up, and takes them back to the newest message
             val canJumpDown by remember { derivedStateOf { listState.canScrollForward } }
-            AnimatedVisibility(
+            JumpToLatestButton(
                 visible = canJumpDown && !state.isLoading,
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(12.dp),
-                enter = scaleIn() + fadeIn(),
-                exit = scaleOut() + fadeOut()
-            ) {
-                SmallFloatingActionButton(
-                    onClick = {
-                        scope.launch {
-                            val header = if (state.hasMore) 1 else 0
-                            listState.animateScrollToItem(header + rows.size + pendingShown.size - 1)
-                        }
+                onClick = {
+                    scope.launch {
+                        val header = if (state.hasMore) 1 else 0
+                        listState.animateScrollToItem(header + rows.size + pendingShown.size - 1)
                     }
-                ) {
-                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Jump to latest message")
                 }
-            }
+            )
         }
 
         AnimatedBanner(state.errorMessage, MaterialTheme.colorScheme.error, Icons.Filled.ErrorOutline)
@@ -771,6 +765,21 @@ private fun MenuItem(label: String, icon: ImageVector?, onClick: () -> Unit) {
             Spacer(modifier = Modifier.width(12.dp))
         }
         Text(label, modifier = Modifier.weight(1f))
+    }
+}
+
+/** The round "jump to newest message" button. A separate function so that it animates on its own. */
+@Composable
+private fun JumpToLatestButton(visible: Boolean, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    AnimatedVisibility(
+        visible = visible,
+        modifier = modifier,
+        enter = scaleIn() + fadeIn(),
+        exit = scaleOut() + fadeOut()
+    ) {
+        SmallFloatingActionButton(onClick = onClick) {
+            Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Jump to latest message")
+        }
     }
 }
 

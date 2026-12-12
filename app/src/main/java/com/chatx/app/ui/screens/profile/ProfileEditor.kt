@@ -93,13 +93,8 @@ fun ProfileEditor(viewModel: ProfileViewModel = hiltViewModel()) {
                         modifier = Modifier.size(16.dp)
                     )
                 }
-                AnimatedVisibility(
-                    visible = state.isUploadingAvatar,
-                    modifier = Modifier.align(Alignment.Center),
-                    enter = fadeIn(),
-                    exit = fadeOut()
-                ) {
-                    CircularProgressIndicator(modifier = Modifier.size(40.dp))
+                if (state.isUploadingAvatar) {
+                    CircularProgressIndicator(modifier = Modifier.align(Alignment.Center).size(40.dp))
                 }
             }
             TextButton(onClick = { choosePhoto() }, enabled = !state.isUploadingAvatar) {
