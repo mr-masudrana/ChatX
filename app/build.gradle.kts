@@ -35,8 +35,8 @@ android {
         applicationId = "com.chatx.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 22
-        versionName = "0.22.0"
+        versionCode = 26
+        versionName = "0.26.0"
 
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")
@@ -95,6 +95,8 @@ dependencies {
     implementation(libs.supabase.postgrest)
     implementation(libs.supabase.realtime)
     implementation(libs.supabase.storage)
+    // End-to-end encryption (Signal protocol)
+    implementation(libs.libsignal.android)
     // Image loading for chat attachments
     implementation(libs.coil.compose)
     implementation(libs.ktor.client.android)

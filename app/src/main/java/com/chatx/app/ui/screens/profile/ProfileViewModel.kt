@@ -1,6 +1,8 @@
 package com.chatx.app.ui.screens.profile
 
+import android.net.Uri
 import androidx.lifecycle.viewModelScope
+import com.chatx.app.data.media.MediaProcessor
 import com.chatx.app.data.profile.MAX_BIO_LENGTH
 import com.chatx.app.data.profile.MAX_DISPLAY_NAME_LENGTH
 import com.chatx.app.data.profile.ProfileRepository
@@ -17,13 +19,17 @@ data class ProfileUiState(
     val username: String = "",
     val displayName: String = "",
     val bio: String = "",
+    val avatarPath: String? = null,
+    val avatarUrl: String? = null,
+    val isUploadingAvatar: Boolean = false,
     val errorMessage: String? = null,
     val infoMessage: String? = null
 )
 
 @HiltViewModel
 class ProfileViewModel @Inject constructor(
-    private val repository: ProfileRepository
+    private val repository: ProfileRepository,
+    private val media: MediaProcessor
 ) : BaseViewModel<ProfileUiState>(ProfileUiState()) {
 
     init {
@@ -40,14 +46,48 @@ class ProfileViewModel @Inject constructor(
                         isLoading = false,
                         username = profile.username.orEmpty(),
                         displayName = profile.displayName,
-                        bio = profile.bio
+                        bio = profile.bio,
+                        avatarPath = profile.avatarUrl
                     )
                 }
+                loadAvatarLink(profile.avatarUrl)
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val message = userMessage(e, "Could not load profile.")
                 setState { it.copy(isLoading = false, errorMessage = message) }
+            }
+        }
+    }
+
+    private suspend fun loadAvatarLink(path: String?) {
+        if (path == null) return
+        try {
+            val link = repository.avatarLink(path)
+            setState { if (it.avatarPath == path) it.copy(avatarUrl = link) else it }
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // The letter placeholder stays.
+        }
+    }
+
+    /** The user picked a photo: shrink it, upload it and show it. */
+    fun onAvatarPicked(uri: Uri) {
+        if (uiState.value.isUploadingAvatar) return
+        viewModelScope.launch {
+            setState { it.copy(isUploadingAvatar = true, errorMessage = null, infoMessage = null) }
+            try {
+                val jpeg = media.compressForUpload(uri, maxSide = 512, quality = 85)
+                    ?: throw IllegalArgumentException("unreadable image")
+                val path = repository.uploadMyAvatar(jpeg)
+                setState { it.copy(avatarPath = path, avatarUrl = null, isUploadingAvatar = false, infoMessage = "Photo updated.") }
+                loadAvatarLink(path)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val message = userMessage(e, "Could not update the photo.")
+                setState { it.copy(isUploadingAvatar = false, errorMessage = message) }
             }
         }
     }

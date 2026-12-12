@@ -13,6 +13,7 @@ import com.chatx.app.data.chat.ReadState
 import com.chatx.app.data.chat.Reaction
 import com.chatx.app.data.local.LocalMessageStore
 import com.chatx.app.data.local.PendingLocal
+import com.chatx.app.data.profile.ProfileRepository
 import com.chatx.app.ui.base.BaseViewModel
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
@@ -28,6 +29,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 import javax.inject.Inject
+import com.chatx.app.data.media.VoiceRecorder
 
 const val MAX_MESSAGE_LENGTH = 4000
 
@@ -74,11 +76,14 @@ data class ChatUiState(
     val forwardTargets: List<ConversationSummary> = emptyList(),
     val otherLastSeen: String? = null,
     val isUploading: Boolean = false,
+    val isRecording: Boolean = false,
     val imageUrls: Map<String, String> = emptyMap(),
     val hasMore: Boolean = false,
     val isLoadingOlder: Boolean = false,
     val draft: String = "",
     val isBlocked: Boolean = false,
+    val otherAvatarPath: String? = null,
+    val otherAvatarUrl: String? = null,
     val infoMessage: String? = null,
     val errorMessage: String? = null
 )
@@ -93,6 +98,8 @@ class ChatViewModel @Inject constructor(
     private val repository: ChatRepository,
     private val store: LocalMessageStore,
     private val media: MediaProcessor,
+    private val voice: VoiceRecorder,
+    private val profiles: ProfileRepository,
     savedStateHandle: SavedStateHandle
 ) : BaseViewModel<ChatUiState>(ChatUiState()) {
 
@@ -141,6 +148,7 @@ class ChatViewModel @Inject constructor(
                 startReceiptUpdates(conversationId)
                 startPresence()
                 loadBlockState()
+                loadOtherAvatar()
                 restorePending(me, conversationId)
                 sync(me, conversationId)
             } catch (e: CancellationException) {
@@ -478,6 +486,21 @@ class ChatViewModel @Inject constructor(
         }
     }
 
+    /** The chat partner's profile picture for the header. Without one (or offline) a letter shows. */
+    private fun loadOtherAvatar() {
+        viewModelScope.launch {
+            try {
+                val path = profiles.getProfile(otherUserId).avatarUrl ?: return@launch
+                val link = profiles.avatarLink(path)
+                setState { it.copy(otherAvatarPath = path, otherAvatarUrl = link) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Not essential: the letter placeholder stays.
+            }
+        }
+    }
+
     private fun loadBlockState() {
         viewModelScope.launch {
             try {
@@ -606,6 +629,69 @@ class ChatViewModel @Inject constructor(
                 setState { it.copy(isUploading = false, errorMessage = error) }
             }
         }
+    }
+
+    /** Sends any allowed file the user picked: video, audio or document. */
+    fun sendFile(uri: Uri) {
+        val state = uiState.value
+        val conversationId = state.conversationId ?: return
+        val me = state.currentUserId ?: return
+        viewModelScope.launch {
+            setState { it.copy(isUploading = true, errorMessage = null) }
+            try {
+                val file = media.readFile(uri)
+                val sent = repository.sendAttachment(conversationId, file.bytes, file.mime, file.name)
+                saveLocally(me, sent)
+                setState { it.copy(isUploading = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val error = userMessage(e, "Could not send the file.")
+                setState { it.copy(isUploading = false, errorMessage = error) }
+            }
+        }
+    }
+
+    /** Starts a voice recording, or stops it and sends the result. */
+    fun toggleRecording() {
+        val state = uiState.value
+        val conversationId = state.conversationId ?: return
+        val me = state.currentUserId ?: return
+        if (!state.isRecording) {
+            try {
+                voice.start()
+                setState { it.copy(isRecording = true, errorMessage = null) }
+            } catch (e: Exception) {
+                setState { it.copy(errorMessage = "Could not start recording.") }
+            }
+            return
+        }
+        val bytes = voice.stop()
+        setState { it.copy(isRecording = false) }
+        if (bytes == null || bytes.isEmpty()) {
+            setState { it.copy(errorMessage = "Nothing was recorded.") }
+            return
+        }
+        viewModelScope.launch {
+            setState { it.copy(isUploading = true) }
+            try {
+                val sent = repository.sendAttachment(conversationId, bytes, "audio/mp4", "voice-message.m4a")
+                saveLocally(me, sent)
+                setState { it.copy(isUploading = false) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val error = userMessage(e, "Could not send the voice message.")
+                setState { it.copy(isUploading = false, errorMessage = error) }
+            }
+        }
+    }
+
+    fun reportError(message: String) = setState { it.copy(errorMessage = message) }
+
+    override fun onCleared() {
+        voice.cancel()
+        super.onCleared()
     }
 
     /** Fetches a temporary link for each attachment that is not yet known. */

@@ -3,6 +3,8 @@
 
     <!-- Required for Supabase (auth and database) calls. -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Voice messages -->
+    <uses-permission android:name="android.permission.RECORD_AUDIO" />
 
     <application
         android:name=".ChatXApp"

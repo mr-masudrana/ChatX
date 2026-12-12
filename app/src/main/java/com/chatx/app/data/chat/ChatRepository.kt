@@ -273,6 +273,31 @@ class ChatRepository @Inject constructor(
         }
     }
 
+    /** Uploads any allowed file (video, audio, document) and posts it as a message. */
+    suspend fun sendAttachment(conversationId: String, bytes: ByteArray, mime: String, name: String): Message {
+        val path = "$conversationId/${UUID.randomUUID()}.${extensionFor(mime)}"
+        client.storage.from("attachments").upload(path, bytes) {
+            upsert = false
+        }
+        return try {
+            client.from("messages")
+                .insert(
+                    NewMessage(
+                        conversationId = conversationId,
+                        senderId = currentUserId(),
+                        body = "",
+                        attachmentPath = path,
+                        attachmentMime = mime,
+                        attachmentName = name
+                    )
+                ) { select() }
+                .decodeSingle<Message>()
+        } catch (e: Exception) {
+            removeFileQuietly(path)
+            throw e
+        }
+    }
+
     /** Uploads an image to the attachments bucket and posts a message that points to it. */
     suspend fun sendImage(conversationId: String, bytes: ByteArray): Message {
         val path = "$conversationId/${UUID.randomUUID()}"
@@ -320,7 +345,8 @@ class ChatRepository @Inject constructor(
                         body = message.body,
                         isForwarded = true,
                         attachmentPath = newPath,
-                        attachmentMime = if (newPath != null) message.attachmentMime else null
+                        attachmentMime = if (newPath != null) message.attachmentMime else null,
+                        attachmentName = if (newPath != null) message.attachmentName else null
                     )
                 ) { select() }
                 .decodeSingle<Message>()

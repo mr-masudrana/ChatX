@@ -16,7 +16,8 @@ data class Message(
     @SerialName("pinned_at") val pinnedAt: String? = null,
     @SerialName("is_forwarded") val isForwarded: Boolean = false,
     @SerialName("attachment_path") val attachmentPath: String? = null,
-    @SerialName("attachment_mime") val attachmentMime: String? = null
+    @SerialName("attachment_mime") val attachmentMime: String? = null,
+    @SerialName("attachment_name") val attachmentName: String? = null
 )
 
 @Serializable
@@ -29,7 +30,8 @@ data class NewMessage(
     @SerialName("reply_to_id") val replyToId: String? = null,
     @SerialName("is_forwarded") val isForwarded: Boolean = false,
     @SerialName("attachment_path") val attachmentPath: String? = null,
-    @SerialName("attachment_mime") val attachmentMime: String? = null
+    @SerialName("attachment_mime") val attachmentMime: String? = null,
+    @SerialName("attachment_name") val attachmentName: String? = null
 )
 
 @Serializable
@@ -81,3 +83,29 @@ data class ReadState(
     @SerialName("delivered_up_to") val deliveredUpTo: String? = null,
     @SerialName("read_up_to") val readUpTo: String? = null
 )
+
+/** File types that can be sent (must match the bucket list in 0015). */
+val ALLOWED_FILE_TYPES: Set<String> = setOf(
+    "video/mp4",
+    "audio/mp4",
+    "audio/mpeg",
+    "application/pdf",
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    "text/plain"
+)
+
+const val MAX_FILE_BYTES = 50L * 1024 * 1024
+
+/** File extension used in storage paths, so viewers can tell the type. */
+fun extensionFor(mime: String): String = when (mime) {
+    "image/jpeg" -> "jpg"
+    "video/mp4" -> "mp4"
+    "audio/mp4" -> "m4a"
+    "audio/mpeg" -> "mp3"
+    "application/pdf" -> "pdf"
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> "xlsx"
+    "text/plain" -> "txt"
+    else -> "bin"
+}

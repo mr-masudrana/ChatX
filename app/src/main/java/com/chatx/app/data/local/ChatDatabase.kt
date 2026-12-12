@@ -13,7 +13,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  */
 @Database(
     entities = [LocalMessage::class, SyncState::class, PendingLocal::class, CachedConversation::class],
-    version = 7,
+    version = 8,
     exportSchema = true
 )
 abstract class ChatDatabase : RoomDatabase() {
@@ -74,6 +74,13 @@ abstract class ChatDatabase : RoomDatabase() {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE messages ADD COLUMN pinnedAt TEXT")
                 db.execSQL("ALTER TABLE messages ADD COLUMN isForwarded INTEGER NOT NULL DEFAULT 0")
+            }
+        }
+    
+        /** Stores the original file name of documents, audio and voice notes. Existing history is kept. */
+        val MIGRATION_7_8 = object : Migration(7, 8) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN attachmentName TEXT")
             }
         }
     }

@@ -27,7 +27,8 @@ data class LocalMessage(
     val pinnedAt: String? = null,
     val isForwarded: Boolean = false,
     val attachmentPath: String? = null,
-    val attachmentMime: String? = null
+    val attachmentMime: String? = null,
+    val attachmentName: String? = null
 )
 
 /**
@@ -111,7 +112,8 @@ fun Message.toLocal(ownerId: String) = LocalMessage(
     pinnedAt = pinnedAt,
     isForwarded = isForwarded,
     attachmentPath = attachmentPath,
-    attachmentMime = attachmentMime
+    attachmentMime = attachmentMime,
+    attachmentName = attachmentName
 )
 
 fun LocalMessage.toMessage() = Message(
@@ -126,5 +128,6 @@ fun LocalMessage.toMessage() = Message(
     pinnedAt = pinnedAt,
     isForwarded = isForwarded,
     attachmentPath = attachmentPath,
-    attachmentMime = attachmentMime
+    attachmentMime = attachmentMime,
+    attachmentName = attachmentName
 )

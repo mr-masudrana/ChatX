@@ -2,6 +2,7 @@ package com.chatx.app.ui.screens.chat
 
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -67,17 +68,51 @@ import com.chatx.app.data.chat.Message
 import com.chatx.app.data.chat.QUICK_REACTIONS
 import com.chatx.app.data.chat.Reaction
 import com.chatx.app.data.chat.title
+import com.chatx.app.ui.components.Avatar
+import android.Manifest
+import android.content.ActivityNotFoundException
+import android.content.Context
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.media.MediaPlayer
+import android.net.Uri
+import androidx.compose.material.icons.filled.AttachFile
+import androidx.compose.material.icons.filled.InsertDriveFile
+import androidx.compose.material.icons.filled.Mic
+import androidx.compose.material.icons.filled.Pause
+import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Stop
+import androidx.compose.material.icons.filled.Videocam
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.core.content.ContextCompat
+import com.chatx.app.data.chat.ALLOWED_FILE_TYPES
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun ChatScreen(
     title: String,
     onBack: () -> Unit,
+    onOpenProfile: () -> Unit = {},
     viewModel: ChatViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
     val listState = rememberLazyListState()
     val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+
+    // Documents, video and audio: the system file picker, no storage permission needed
+    val pickFile = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri != null) viewModel.sendFile(uri)
+    }
+
+    // Voice messages need the microphone permission
+    val requestMic = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        if (granted) {
+            viewModel.toggleRecording()
+        } else {
+            viewModel.reportError("Microphone permission is needed for voice messages.")
+        }
+    }
 
     // Photo picker: no storage permission is needed
     val pickImage = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
@@ -305,12 +340,27 @@ fun ChatScreen(
             verticalAlignment = Alignment.CenterVertically
         ) {
             TextButton(onClick = onBack) { Text("Back") }
-            Spacer(modifier = Modifier.width(8.dp))
+            // Picture and name together open the person's profile
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .clickable(onClick = onOpenProfile),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+            Avatar(
+                name = title,
+                imageUrl = state.otherAvatarUrl,
+                cacheKey = state.otherAvatarPath,
+                size = 40.dp
+            )
+            Spacer(modifier = Modifier.width(10.dp))
             Column {
                 Text(
                     text = title,
                     style = MaterialTheme.typography.titleLarge,
-                    color = MaterialTheme.colorScheme.onSurface
+                    color = MaterialTheme.colorScheme.onSurface,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
                 )
                 presenceLabel(state.otherLastSeen)?.let { label ->
                     Text(
@@ -321,7 +371,7 @@ fun ChatScreen(
                     )
                 }
             }
-            Spacer(modifier = Modifier.weight(1f))
+            }
             Box {
                 IconButton(onClick = { headerMenuOpen = true }) {
                     Icon(Icons.Filled.MoreVert, contentDescription = "More options")
@@ -440,6 +490,8 @@ fun ChatScreen(
                                     time = formatTime(message.createdAt),
                                     hasAttachment = message.attachmentPath != null,
                                     attachmentUrl = message.attachmentPath?.let { state.imageUrls[it] },
+                                    attachmentMime = message.attachmentMime,
+                                    attachmentName = message.attachmentName,
                                     attachmentKey = message.attachmentPath,
                                     onImageError = {
                                         message.attachmentPath?.let { viewModel.refreshImageUrl(it) }
@@ -506,6 +558,15 @@ fun ChatScreen(
             }
         }
 
+        if (state.isRecording) {
+            Text(
+                text = "Recording… tap the stop button to send",
+                style = MaterialTheme.typography.labelMedium,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
+
         // Input
         if (state.isBlocked) Text(
             text = "You blocked this user. Unblock them from the menu to send messages.",
@@ -528,6 +589,31 @@ fun ChatScreen(
                 maxLines = 4
             )
             Spacer(modifier = Modifier.width(8.dp))
+            IconButton(
+                onClick = { pickFile.launch(ALLOWED_FILE_TYPES.toTypedArray()) },
+                enabled = !state.isUploading && state.conversationId != null
+            ) {
+                Icon(Icons.Filled.AttachFile, contentDescription = "Send file")
+            }
+            IconButton(
+                onClick = {
+                    val granted = ContextCompat.checkSelfPermission(
+                        context,
+                        Manifest.permission.RECORD_AUDIO
+                    ) == PackageManager.PERMISSION_GRANTED
+                    if (granted || state.isRecording) {
+                        viewModel.toggleRecording()
+                    } else {
+                        requestMic.launch(Manifest.permission.RECORD_AUDIO)
+                    }
+                },
+                enabled = !state.isUploading && state.conversationId != null
+            ) {
+                Icon(
+                    imageVector = if (state.isRecording) Icons.Filled.Stop else Icons.Filled.Mic,
+                    contentDescription = if (state.isRecording) "Stop recording" else "Record voice message"
+                )
+            }
             IconButton(
                 onClick = {
                     pickImage.launch(
@@ -585,6 +671,8 @@ private fun MessageBubble(
     hasAttachment: Boolean,
     attachmentUrl: String?,
     attachmentKey: String?,
+    attachmentMime: String?,
+    attachmentName: String?,
     onImageError: () -> Unit,
     onTap: (() -> Unit)?,
     onLongPress: (() -> Unit)?,
@@ -619,7 +707,13 @@ private fun MessageBubble(
             ) {
                 Column {
                     if (hasAttachment && !deleted) {
-                        ImageAttachment(url = attachmentUrl, cacheKey = attachmentKey, onError = onImageError)
+                        AttachmentView(
+                            url = attachmentUrl,
+                            mime = attachmentMime,
+                            name = attachmentName,
+                            cacheKey = attachmentKey,
+                            onImageError = onImageError
+                        )
                         Spacer(modifier = Modifier.size(4.dp))
                     }
                     if (message.isForwarded && !deleted) {
@@ -806,5 +900,132 @@ private fun ImageAttachment(url: String?, cacheKey: String?, onError: () -> Unit
                 modifier = Modifier.size(220.dp)
             )
         }
+    }
+}
+
+
+/** Chooses how an attachment is shown, based on its type. */
+@Composable
+private fun AttachmentView(
+    url: String?,
+    mime: String?,
+    name: String?,
+    cacheKey: String?,
+    onImageError: () -> Unit
+) {
+    val type = mime.orEmpty()
+    when {
+        type.isEmpty() || type.startsWith("image/") ->
+            ImageAttachment(url = url, cacheKey = cacheKey, onError = onImageError)
+        type.startsWith("audio/") ->
+            AudioAttachment(url = url, label = if (name == "voice-message.m4a") "Voice message" else (name ?: "Audio"))
+        type.startsWith("video/") ->
+            OpenCard(Icons.Filled.Videocam, name ?: "Video", "Tap to play", url, type)
+        else ->
+            OpenCard(Icons.Filled.InsertDriveFile, name ?: "File", "Tap to open", url, type)
+    }
+}
+
+/** A card that opens a file in another app (video player, PDF viewer, Word, etc.). */
+@Composable
+private fun OpenCard(icon: ImageVector, title: String, subtitle: String, url: String?, mime: String) {
+    val context = LocalContext.current
+    Row(
+        modifier = Modifier
+            .widthIn(max = 240.dp)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surface)
+            .clickable(enabled = url != null) {
+                url?.let { openUrl(context, it, mime) }
+            }
+            .padding(10.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Icon(icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
+        Spacer(modifier = Modifier.width(8.dp))
+        Column(modifier = Modifier.weight(1f)) {
+            Text(
+                text = title,
+                style = MaterialTheme.typography.labelLarge,
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            Text(
+                text = subtitle,
+                style = MaterialTheme.typography.labelSmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+    }
+}
+
+private fun openUrl(context: Context, url: String, mime: String) {
+    val intent = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(Uri.parse(url), mime)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+    try {
+        context.startActivity(intent)
+    } catch (e: ActivityNotFoundException) {
+        // No app on this phone can open this type
+    }
+}
+
+/** Play and pause for voice messages and audio files. Streams from the signed link. */
+@Composable
+private fun AudioAttachment(url: String?, label: String) {
+    if (url == null) {
+        Box(modifier = Modifier.size(48.dp), contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(modifier = Modifier.size(24.dp))
+        }
+        return
+    }
+    val player = remember(url) { MediaPlayer() }
+    var ready by remember(url) { mutableStateOf(false) }
+    var playing by remember(url) { mutableStateOf(false) }
+
+    DisposableEffect(player) {
+        player.setOnPreparedListener { ready = true }
+        player.setOnCompletionListener { playing = false }
+        try {
+            player.setDataSource(url)
+            player.prepareAsync()
+        } catch (e: Exception) {
+            // The button stays disabled if the audio cannot be opened
+        }
+        onDispose { player.release() }
+    }
+
+    Row(
+        modifier = Modifier
+            .widthIn(max = 240.dp)
+            .background(MaterialTheme.colorScheme.surface, RoundedCornerShape(12.dp))
+            .padding(horizontal = 8.dp, vertical = 4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(
+            enabled = ready,
+            onClick = {
+                if (playing) {
+                    player.pause()
+                    playing = false
+                } else {
+                    player.start()
+                    playing = true
+                }
+            }
+        ) {
+            Icon(
+                imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                contentDescription = if (playing) "Pause" else "Play"
+            )
+        }
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
     }
 }

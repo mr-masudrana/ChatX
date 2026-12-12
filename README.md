@@ -10,7 +10,7 @@ ChatX হলো একটি modern, secure messaging ও communication Android 
 
 ## বর্তমান অবস্থা
 
-### ✅ কোড লেখা সম্পন্ন (v0.22.0)
+### ✅ কোড লেখা সম্পন্ন (v0.23.0)
 
 **Phase 1: Project Foundation**
 - Android project setup, Gradle (version catalog), GitHub Actions-এ unit test ও debug APK build
@@ -42,6 +42,7 @@ ChatX হলো একটি modern, secure messaging ও communication Android 
 - Idempotent send: অ্যাপ নিজে message id বানায়, retry-তে duplicate হয় না; অপেক্ষমাণ মেসেজ ডিস্কে থাকে ও অ্যাপ বন্ধ হলেও পরে যায়
 - Realtime বিচ্ছিন্ন হলে নিজে reconnect ও মিস হওয়া মেসেজ catch-up; অফলাইন cold start-এ লগইন স্ক্রিনে ফেলে না
 - Chat list: শেষ মেসেজের preview (ছবি/ডিলিট সহ), সময়, unread সংখ্যা; তালিকা ডিভাইসে সংরক্ষিত, তাই অফলাইনেও চ্যাট খোলে
+- প্রোফাইল ছবি: Settings থেকে বদলানো যায় (private bucket `avatars`, migration `0014`); চ্যাটের হেডারে নামের আগে ছবি, ছবি বা নামে চাপলে সেই ব্যক্তির প্রোফাইল পেজ (ছবি, নাম, @username, bio, last seen)
 - Block, report, পাঠানোর গতিসীমা (১০ সেকেন্ডে ২০টি), খালি মেসেজ ও অনুমোদিত ফাইল ধরনের সীমা (সার্ভারে)
 
 ### 🟡 পরীক্ষা বাকি
@@ -54,7 +55,8 @@ ChatX হলো একটি modern, secure messaging ও communication Android 
 
 **Phase 4: Media Sharing (ছবি সম্পন্ন)**
 - Supabase Storage (private bucket `attachments`, migration `0005`, `0013` থেকে শুধু JPEG, সর্বোচ্চ ১০ MB)
-- বাকি: video, document, audio, voice message
+- video, document (PDF, Word, Excel, text), audio ও voice message: পাঠানো ও দেখা (v0.24, migration `0015`)
+- বাকি: পরীক্ষা (ভিডিও ও বড় ফাইল, ব্যাটারি/অনুমতি), thumbnail
 - ⚠️ এই ধাপে ফাইল প্রথমে **plaintext** হিসেবে সংরক্ষিত হবে। Phase 8-এ এনক্রিপশন চালু হলে নতুন ফাইল encrypt হবে; আগের ফাইলগুলো migrate বা মুছতে হবে।
 
 **Phase 8: Encryption ও Message Lifecycle**
@@ -130,7 +132,7 @@ app/src/main/java/com/chatx/app/
     └── theme/
 
 app/src/test/                      # Unit test (chat logic, validation, error messages)
-supabase/migrations/               # 0001 ... 0013 (ক্রমানুসারে চালাতে হবে)
+supabase/migrations/               # 0001 ... 0014 (ক্রমানুসারে চালাতে হবে)
 gradle/libs.versions.toml          # সব dependency version এক জায়গায়
 ```
 
@@ -208,7 +210,8 @@ export SUPABASE_ANON_KEY="your-anon-public-key"
 
 ## ডাটাবেস মাইগ্রেশন (Supabase SQL Editor-এ ক্রমানুসারে চালান)
 
-`supabase/migrations/` ফোল্ডারের ফাইলগুলো `0001` থেকে `0013` পর্যন্ত একে একে চালাতে হবে।
+`supabase/migrations/` ফোল্ডারের ফাইলগুলো `0001` থেকে `0014` পর্যন্ত একে একে চালাতে হবে।
 v0.20 এর জন্য `0012` (সত্যিকারের delete-for-everyone, idempotent send) এবং
 v0.21 এর জন্য `0013` (চ্যাট লিস্ট unread/preview, block/report, rate limit, last-seen সেটিং,
-Storage সীমা) লাগবে। অ্যাপ আপডেটের আগে SQL চালিয়ে নিন।
+Storage সীমা) এবং
+v0.23 এর জন্য `0014` (প্রোফাইল ছবির bucket) লাগবে। অ্যাপ আপডেটের আগে SQL চালিয়ে নিন।

@@ -1,5 +1,9 @@
 package com.chatx.app.ui.screens.profile
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Spacer
@@ -8,6 +12,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -18,11 +23,20 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.chatx.app.data.profile.sanitizeUsernameInput
 import com.chatx.app.ui.components.AuthButton
+import com.chatx.app.ui.components.Avatar
 import com.chatx.app.ui.components.AuthTextField
 
 @Composable
 fun ProfileEditor(viewModel: ProfileViewModel = hiltViewModel()) {
     val state by viewModel.uiState.collectAsState()
+
+    // Photo picker: no storage permission is needed
+    val pickPhoto = rememberLauncherForActivityResult(ActivityResultContracts.PickVisualMedia()) { uri ->
+        if (uri != null) viewModel.onAvatarPicked(uri)
+    }
+    val choosePhoto = {
+        pickPhoto.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly))
+    }
 
     Column(
         modifier = Modifier.fillMaxWidth(),
@@ -40,6 +54,17 @@ fun ProfileEditor(viewModel: ProfileViewModel = hiltViewModel()) {
         if (state.isLoading) {
             CircularProgressIndicator()
         } else {
+            Avatar(
+                name = state.displayName.ifBlank { state.username },
+                imageUrl = state.avatarUrl,
+                cacheKey = state.avatarPath,
+                size = 96.dp,
+                modifier = Modifier.clickable(enabled = !state.isUploadingAvatar) { choosePhoto() }
+            )
+            TextButton(onClick = { choosePhoto() }, enabled = !state.isUploadingAvatar) {
+                Text(if (state.isUploadingAvatar) "Uploading..." else "Change photo")
+            }
+            Spacer(modifier = Modifier.height(8.dp))
             AuthTextField(
                 value = state.username,
                 onValueChange = { viewModel.onUsernameChange(sanitizeUsernameInput(it)) },

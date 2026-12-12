@@ -14,6 +14,9 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.max
 import kotlin.math.min
+import android.provider.OpenableColumns
+import com.chatx.app.data.chat.ALLOWED_FILE_TYPES
+import com.chatx.app.data.chat.MAX_FILE_BYTES
 
 /**
  * Reads a picked image and shrinks it before upload, so chat stays fast on slow networks.
@@ -75,4 +78,29 @@ class MediaProcessor @Inject constructor(
     } catch (e: Exception) {
         0
     }
+
+    /** A file picked by the user, read into memory after its type and size are checked. */
+    fun readFile(uri: Uri): FilePayload {
+        val resolver = context.contentResolver
+        val mime = resolver.getType(uri) ?: "application/octet-stream"
+        require(mime in ALLOWED_FILE_TYPES) { "This file type can't be sent yet." }
+
+        var name = "file"
+        var declaredSize = -1L
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)
+            ?.use { cursor ->
+                if (cursor.moveToFirst()) {
+                    name = cursor.getString(0) ?: name
+                    if (!cursor.isNull(1)) declaredSize = cursor.getLong(1)
+                }
+            }
+        require(declaredSize <= MAX_FILE_BYTES) { "The file is larger than 50 MB." }
+
+        val bytes = resolver.openInputStream(uri)?.use { it.readBytes() }
+            ?: throw IllegalStateException("Could not read this file.")
+        require(bytes.size <= MAX_FILE_BYTES) { "The file is larger than 50 MB." }
+        return FilePayload(bytes = bytes, mime = mime, name = name)
+    }
 }
+
+class FilePayload(val bytes: ByteArray, val mime: String, val name: String)
