@@ -8,9 +8,12 @@ import org.signal.libsignal.protocol.InvalidKeyIdException
 import org.signal.libsignal.protocol.SignalProtocolAddress
 import org.signal.libsignal.protocol.state.IdentityKeyStore
 import org.signal.libsignal.protocol.state.PreKeyRecord
+import org.signal.libsignal.protocol.state.PreKeyStore
 import org.signal.libsignal.protocol.state.SessionRecord
+import org.signal.libsignal.protocol.state.SessionStore
 import org.signal.libsignal.protocol.state.SignalProtocolStore
 import org.signal.libsignal.protocol.state.SignedPreKeyRecord
+import org.signal.libsignal.protocol.state.SignedPreKeyStore
 
 /**
  * Signal protocol state for this device, kept in the Keystore-backed [SecureStore].
@@ -21,7 +24,14 @@ import org.signal.libsignal.protocol.state.SignedPreKeyRecord
 class SecureSignalStore(
     private val secure: SecureStore,
     private val userId: String
-) : SignalProtocolStore {
+) : SignalProtocolStore, IdentityKeyStore, PreKeyStore, SignedPreKeyStore, SessionStore {
+
+    // The store is one object: each sub-store is this same instance
+    override fun getIdentity(): IdentityKeyStore = this
+    override fun getPreKeyStore(): PreKeyStore = this
+    override fun getSignedPreKeyStore(): SignedPreKeyStore = this
+    override fun getSessionStore(): SessionStore = this
+
 
     override fun getIdentityKeyPair(): IdentityKeyPair =
         IdentityKeyPair(decodeB64(requireValue("identity_$userId")))
