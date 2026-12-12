@@ -49,6 +49,11 @@ class E2eeSessionManager @Inject constructor(
         val secure = store ?: return
         val flag = "session_${me}_$otherUserId"
         if (secure.getString(flag) == "1") return
+        // A session may already exist from the other person's first message. Never replace it.
+        if (SecureSignalStore(secure, me).containsSession(SignalProtocolAddress(otherUserId, 1))) {
+            secure.putString(flag, "1")
+            return
+        }
 
         val row = client.postgrest
             .rpc("claim_prekey_bundles", buildJsonObject { put("p_user_id", otherUserId) })

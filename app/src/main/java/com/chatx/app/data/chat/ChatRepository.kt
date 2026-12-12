@@ -30,6 +30,11 @@ import com.chatx.app.data.profile.Profile
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
+import com.chatx.app.data.crypto.E2eeMessageCodec
+import com.chatx.app.data.local.LocalMessageStore
+import java.util.concurrent.ConcurrentHashMap
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 
 const val MESSAGE_PAGE_SIZE = 50
 private const val SUBSCRIBE_TIMEOUT_MS = 8_000L
@@ -42,7 +47,9 @@ private val realtimeJson = Json { ignoreUnknownKeys = true }
  */
 @Singleton
 class ChatRepository @Inject constructor(
-    private val client: SupabaseClient
+    private val client: SupabaseClient,
+    private val codec: E2eeMessageCodec,
+    private val store: LocalMessageStore
 ) {
     fun currentUserIdOrNull(): String? = client.auth.currentUserOrNull()?.id
 
@@ -58,8 +65,10 @@ class ChatRepository @Inject constructor(
     }
 
     suspend fun listConversations(): List<ConversationSummary> {
-        return client.postgrest.rpc("list_my_conversations", buildJsonObject { })
+        val rows = client.postgrest.rpc("list_my_conversations", buildJsonObject { })
             .decodeList<ConversationSummary>()
+        val me = currentUserIdOrNull() ?: return rows
+        return rows.map { resolvePreview(me, it) }
     }
 
     /** The newest [MESSAGE_PAGE_SIZE] messages, oldest first. */
@@ -81,21 +90,23 @@ class ChatRepository @Inject constructor(
                 limit(MESSAGE_PAGE_SIZE.toLong())
             }
             .decodeList<Message>()
-        return newestFirst.reversed()
+        return resolveIncoming(newestFirst.reversed())
     }
 
     /** Messages created after [after] (a `created_at` value), oldest first, at most [MESSAGE_PAGE_SIZE]. */
     suspend fun loadNewerMessages(conversationId: String, after: String): List<Message> =
-        client.from("messages")
-            .select {
-                filter {
-                    eq("conversation_id", conversationId)
-                    gt("created_at", after)
+        resolveIncoming(
+            client.from("messages")
+                .select {
+                    filter {
+                        eq("conversation_id", conversationId)
+                        gt("created_at", after)
+                    }
+                    order("created_at", Order.ASCENDING)
+                    limit(MESSAGE_PAGE_SIZE.toLong())
                 }
-                order("created_at", Order.ASCENDING)
-                limit(MESSAGE_PAGE_SIZE.toLong())
-            }
-            .decodeList<Message>()
+                .decodeList<Message>()
+        )
 
     /**
      * Inserts the message (optionally as a reply) and returns the stored row.
@@ -110,14 +121,15 @@ class ChatRepository @Inject constructor(
         isForwarded: Boolean = false,
         id: String = UUID.randomUUID().toString()
     ): Message {
-        return try {
+        val payload = if (body.isEmpty()) body else encryptFor(conversationId, body)
+        val stored = try {
             client.from("messages")
                 .insert(
                     NewMessage(
                         id = id,
                         conversationId = conversationId,
                         senderId = currentUserId(),
-                        body = body,
+                        body = payload,
                         replyToId = replyToId,
                         isForwarded = isForwarded
                     )
@@ -129,6 +141,7 @@ class ChatRepository @Inject constructor(
                 .select { filter { eq("id", id) } }
                 .decodeSingle<Message>()
         }
+        return stored.copy(body = body)
     }
 
     private fun isDuplicateKey(e: Exception): Boolean {
@@ -137,11 +150,12 @@ class ChatRepository @Inject constructor(
     }
 
     /** Changes the text of one of your own messages. Returns the stored row. */
-    suspend fun editMessage(messageId: String, body: String): Message {
+    suspend fun editMessage(messageId: String, body: String, conversationId: String): Message {
         val me = currentUserId()
-        return client.from("messages")
+        val payload = if (body.isEmpty()) body else encryptFor(conversationId, body)
+        val stored = client.from("messages")
             .update({
-                set("body", body)
+                set("body", payload)
                 set("edited_at", Instant.now().toString())
             }) {
                 filter {
@@ -151,6 +165,7 @@ class ChatRepository @Inject constructor(
                 select()
             }
             .decodeSingle<Message>()
+        return stored.copy(body = body)
     }
 
     /**
@@ -209,6 +224,7 @@ class ChatRepository @Inject constructor(
             emitAll(
                 merge(fromInserts, fromUpdates)
                     .filter { it.conversationId == conversationId }
+                    .map { resolveIncoming(listOf(it)).first() }
             )
         } finally {
             withContext(NonCancellable) {
@@ -218,6 +234,70 @@ class ChatRepository @Inject constructor(
     }
 
     /** All reactions in a conversation. RLS limits them to members. */
+    // ---------- end-to-end encryption helpers ----------
+
+    private val peerCache = ConcurrentHashMap<String, String>()
+
+    @Serializable
+    private data class MemberRow(@SerialName("user_id") val userId: String)
+
+    /** The other member of a one-to-one chat. Cached per chat. */
+    private suspend fun peerUserId(conversationId: String): String {
+        peerCache[conversationId]?.let { return it }
+        val me = currentUserId()
+        val peer = client.from("conversation_members")
+            .select {
+                filter {
+                    eq("conversation_id", conversationId)
+                    neq("user_id", me)
+                }
+            }
+            .decodeList<MemberRow>()
+            .firstOrNull()?.userId ?: throw IllegalStateException("No other member in this chat.")
+        peerCache[conversationId] = peer
+        return peer
+    }
+
+    /** Encrypts text for the other person in [conversationId]. Fails if no session exists yet. */
+    private suspend fun encryptFor(conversationId: String, body: String): String {
+        val me = currentUserId()
+        val peer = peerUserId(conversationId)
+        return codec.encrypt(me, peer, body)
+            ?: throw IllegalStateException("The secure session is not ready yet. Please try again in a moment.")
+    }
+
+    /**
+     * Turns incoming ciphertext into plaintext. A message already stored on this device keeps its
+     * stored text, because a message can be decrypted only once. Messages that cannot be decrypted
+     * stay encrypted and are shown as locked.
+     */
+    private suspend fun resolveIncoming(messages: List<Message>): List<Message> {
+        val me = currentUserIdOrNull() ?: return messages
+        if (messages.none { codec.isEncrypted(it.body) }) return messages
+        val known = store.knownMessages(me, messages.map { it.id })
+        return messages.map { message ->
+            if (!codec.isEncrypted(message.body)) return@map message
+            val local = known[message.id]
+            if (local != null && !codec.isEncrypted(local.body)) return@map message.copy(body = local.body)
+            if (message.senderId == me) return@map message // our own text is kept on this device at send time
+            val plain = codec.decrypt(me, message.senderId, message.body) ?: return@map message
+            message.copy(body = plain)
+        }
+    }
+
+    /** The chat-list preview: the device's copy of the newest message, or a lock if unknown here. */
+    private suspend fun resolvePreview(me: String, summary: ConversationSummary): ConversationSummary {
+        val body = summary.lastBody ?: return summary
+        if (!codec.isEncrypted(body)) return summary
+        val local = store.latestLocal(me, summary.conversationId)
+        val text = if (local != null && local.createdAt == summary.lastAt && !codec.isEncrypted(local.body)) {
+            local.body
+        } else {
+            "🔒 Encrypted message"
+        }
+        return summary.copy(lastBody = text)
+    }
+
     suspend fun loadReactions(conversationId: String): List<Reaction> =
         client.from("message_reactions")
             .select {
@@ -329,6 +409,7 @@ class ChatRepository @Inject constructor(
      */
     suspend fun forwardMessage(message: Message, targetConversationId: String): Message {
         val source = message.attachmentPath
+        val forwardPayload = if (message.body.isEmpty()) message.body else encryptFor(targetConversationId, message.body)
         val newPath = if (source != null) {
             "$targetConversationId/${UUID.randomUUID()}".also { target ->
                 client.storage.from("attachments").copy(source, target)
@@ -336,13 +417,13 @@ class ChatRepository @Inject constructor(
         } else {
             null
         }
-        return try {
+        val stored = try {
             client.from("messages")
                 .insert(
                     NewMessage(
                         conversationId = targetConversationId,
                         senderId = currentUserId(),
-                        body = message.body,
+                        body = forwardPayload,
                         isForwarded = true,
                         attachmentPath = newPath,
                         attachmentMime = if (newPath != null) message.attachmentMime else null,
@@ -354,6 +435,7 @@ class ChatRepository @Inject constructor(
             if (newPath != null) removeFileQuietly(newPath)
             throw e
         }
+        return stored.copy(body = message.body)
     }
 
     private suspend fun removeFileQuietly(path: String) {

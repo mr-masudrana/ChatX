@@ -77,4 +77,14 @@ class LocalMessageStore @Inject constructor(
     suspend fun markSynced(ownerId: String, conversationId: String, upTo: String) {
         withContext(Dispatchers.IO) { dao().setSyncState(SyncState(ownerId, conversationId, upTo)) }
     }
+
+    /** Messages already stored on this device, by id. Used so a message is never decrypted twice. */
+    suspend fun knownMessages(ownerId: String, ids: List<String>): Map<String, LocalMessage> =
+        withContext(Dispatchers.IO) {
+            if (ids.isEmpty()) emptyMap() else dao().byIds(ownerId, ids).associateBy { it.id }
+        }
+
+    /** The newest message stored for a chat, or null. */
+    suspend fun latestLocal(ownerId: String, conversationId: String): LocalMessage? =
+        withContext(Dispatchers.IO) { dao().latest(ownerId, conversationId) }
 }

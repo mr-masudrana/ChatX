@@ -69,4 +69,13 @@ interface LocalMessageDao {
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun setSyncState(state: SyncState)
+
+    @Query("SELECT * FROM messages WHERE ownerId = :ownerId AND id IN (:ids)")
+    suspend fun byIds(ownerId: String, ids: List<String>): List<LocalMessage>
+
+    @Query(
+        "SELECT * FROM messages WHERE ownerId = :ownerId AND conversationId = :conversationId " +
+            "ORDER BY createdAt DESC LIMIT 1"
+    )
+    suspend fun latest(ownerId: String, conversationId: String): LocalMessage?
 }

@@ -86,6 +86,7 @@ import androidx.compose.material.icons.filled.Videocam
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.core.content.ContextCompat
 import com.chatx.app.data.chat.ALLOWED_FILE_TYPES
+import com.chatx.app.data.crypto.E2EE_PREFIX
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -645,7 +646,7 @@ private fun MenuItem(label: String, onClick: () -> Unit) {
 private fun previewText(message: Message): String = when {
     message.deletedAt != null -> "This message was deleted"
     message.body.isBlank() && message.attachmentPath != null -> "Photo"
-    else -> message.body.take(80)
+    else -> displayBody(message).take(80)
 }
 
 /**
@@ -751,7 +752,7 @@ private fun MessageBubble(
                         )
                     } else if (message.body.isNotEmpty()) {
                         Text(
-                            text = message.body,
+                            text = displayBody(message),
                             style = MaterialTheme.typography.bodyLarge,
                             color = if (isMine) MaterialTheme.colorScheme.onPrimary
                             else MaterialTheme.colorScheme.onSurfaceVariant
@@ -1029,3 +1030,7 @@ private fun AudioAttachment(url: String?, label: String) {
         )
     }
 }
+
+/** The text to show: a lock for messages that could not be decrypted on this device. */
+private fun displayBody(message: Message): String =
+    if (message.body.startsWith(E2EE_PREFIX)) "🔒 Can't decrypt this message" else message.body

@@ -846,7 +846,7 @@ class ChatViewModel @Inject constructor(
         if (body.isEmpty()) return
         viewModelScope.launch {
             try {
-                val updated = repository.editMessage(messageId, body)
+                val updated = repository.editMessage(messageId, body, uiState.value.conversationId.orEmpty())
                 uiState.value.currentUserId?.let { saveLocally(it, updated) }
             } catch (e: CancellationException) {
                 throw e
