@@ -8,6 +8,8 @@ import org.signal.libsignal.protocol.InvalidKeyIdException
 import org.signal.libsignal.protocol.NoSessionException
 import org.signal.libsignal.protocol.SignalProtocolAddress
 import org.signal.libsignal.protocol.state.IdentityKeyStore
+import org.signal.libsignal.protocol.state.KyberPreKeyRecord
+import org.signal.libsignal.protocol.state.KyberPreKeyStore
 import org.signal.libsignal.protocol.state.PreKeyRecord
 import org.signal.libsignal.protocol.state.PreKeyStore
 import org.signal.libsignal.protocol.state.SessionRecord
@@ -25,7 +27,7 @@ import org.signal.libsignal.protocol.state.SignedPreKeyStore
 class SecureSignalStore(
     private val secure: SecureStore,
     private val userId: String
-) : IdentityKeyStore, PreKeyStore, SignedPreKeyStore, SessionStore {
+) : IdentityKeyStore, PreKeyStore, SignedPreKeyStore, SessionStore, KyberPreKeyStore {
 
     // ---- identity ----
 
@@ -92,6 +94,21 @@ class SecureSignalStore(
 
     override fun removeSignedPreKey(signedPreKeyId: Int) {
         secure.remove("signed_$userId")
+    }
+
+    // ---- post-quantum pre-keys (none are published yet, so the store stays empty) ----
+
+    override fun loadKyberPreKey(kyberPreKeyId: Int): KyberPreKeyRecord =
+        throw InvalidKeyIdException("No Kyber pre-key $kyberPreKeyId")
+
+    override fun loadKyberPreKeys(): List<KyberPreKeyRecord> = emptyList()
+
+    override fun storeKyberPreKey(kyberPreKeyId: Int, record: KyberPreKeyRecord) {
+    }
+
+    override fun containsKyberPreKey(kyberPreKeyId: Int): Boolean = false
+
+    override fun markKyberPreKeyUsed(kyberPreKeyId: Int) {
     }
 
     // ---- sessions ----
