@@ -1,7 +1,6 @@
 package com.chatx.app.data.crypto
 
-import android.util.Base64
-import com.chatx.app.data.security.SecureStore
+import com.chatx.app.data.security.KeyValueStore
 import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.IdentityKeyPair
 import org.signal.libsignal.protocol.InvalidKeyIdException
@@ -17,15 +16,22 @@ import org.signal.libsignal.protocol.state.SessionStore
 import org.signal.libsignal.protocol.state.SignedPreKeyRecord
 import org.signal.libsignal.protocol.state.SignedPreKeyStore
 
+internal fun addressKey(address: SignalProtocolAddress) = "${address.name}_${address.deviceId}"
+
 /**
- * Signal protocol state for this device, kept in the Keystore-backed [SecureStore].
- * Every value is encrypted at rest. Nothing here is sent to the server.
+ * Signal protocol state for this device.
  *
- * Implements the four store interfaces that SessionBuilder needs. Limitation for now:
- * one device per user (device id 1). Multi-device comes later.
+ * The private identity, the registration id and the signed pre-key are rarely written and stay
+ * in the Keystore-backed [keys]. Everything that changes with every message (sessions,
+ * one-time pre-keys, contact identities) lives in [state], the encrypted database, so that it
+ * can be saved in the same transaction as the message text. Nothing here is sent to the server.
+ *
+ * Implements the store interfaces that SessionBuilder and SessionCipher need. Limitation for
+ * now: one device per user (device id 1). Multi-device comes later.
  */
 class SecureSignalStore(
-    private val secure: SecureStore,
+    private val keys: KeyValueStore,
+    private val state: SignalStateBackend,
     private val userId: String
 ) : IdentityKeyStore, PreKeyStore, SignedPreKeyStore, SessionStore, KyberPreKeyStore {
 
@@ -37,42 +43,50 @@ class SecureSignalStore(
     override fun getLocalRegistrationId(): Int =
         requireValue("registration_$userId").toInt()
 
-    // Trust on first use: the first key seen for a contact is trusted. A changed key is reported.
+    // Trust on first use, like Signal's default: the first key seen for a contact is remembered.
+    // A changed key (the contact reinstalled the app) is accepted, but remembered as "changed"
+    // so the chat can tell the user (see identityChanged). Refusing it would leave the chat
+    // permanently broken after a reinstall. Safety-number verification can make this stricter.
     override fun saveIdentity(address: SignalProtocolAddress, identityKey: IdentityKey): Boolean {
-        val name = trustKey(address)
+        val name = addressKey(address)
         val encoded = encodeB64(identityKey.serialize())
-        val previous = secure.getString(name)
-        secure.putString(name, encoded)
-        return previous != null && previous != encoded
+        val previous = state.identity(name)
+        val changed = previous != null && previous.key != encoded
+        state.saveIdentity(name, encoded, changed = changed || previous?.changed == true)
+        return changed
     }
 
     override fun isTrustedIdentity(
         address: SignalProtocolAddress,
         identityKey: IdentityKey,
         direction: IdentityKeyStore.Direction
-    ): Boolean {
-        val stored = secure.getString(trustKey(address)) ?: return true
-        return stored == encodeB64(identityKey.serialize())
-    }
+    ): Boolean = true
 
     override fun getIdentity(address: SignalProtocolAddress): IdentityKey? =
-        secure.getString(trustKey(address))?.let { IdentityKey(decodeB64(it)) }
+        state.identity(addressKey(address))?.let { IdentityKey(decodeB64(it.key)) }
+
+    /** True if this contact's identity key changed since the user last saw the notice. */
+    fun identityChanged(address: SignalProtocolAddress): Boolean =
+        state.identity(addressKey(address))?.changed == true
+
+    fun clearIdentityChanged(address: SignalProtocolAddress) {
+        state.clearIdentityChanged(addressKey(address))
+    }
 
     // ---- one-time pre-keys ----
 
     override fun loadPreKey(preKeyId: Int): PreKeyRecord =
-        oneTimeKeys().firstOrNull { it.id == preKeyId }
+        state.preKey(preKeyId)?.let { PreKeyRecord(it) }
             ?: throw InvalidKeyIdException("No pre-key with id $preKeyId")
 
     override fun storePreKey(preKeyId: Int, record: PreKeyRecord) {
-        saveOneTimeKeys(oneTimeKeys().filter { it.id != preKeyId } + record)
+        state.savePreKey(preKeyId, record.serialize())
     }
 
-    override fun containsPreKey(preKeyId: Int): Boolean =
-        oneTimeKeys().any { it.id == preKeyId }
+    override fun containsPreKey(preKeyId: Int): Boolean = state.preKey(preKeyId) != null
 
     override fun removePreKey(preKeyId: Int) {
-        saveOneTimeKeys(oneTimeKeys().filter { it.id != preKeyId })
+        state.removePreKey(preKeyId)
     }
 
     // ---- signed pre-key ----
@@ -86,14 +100,14 @@ class SecureSignalStore(
     override fun loadSignedPreKeys(): List<SignedPreKeyRecord> = listOf(loadSignedPreKey(1))
 
     override fun storeSignedPreKey(signedPreKeyId: Int, record: SignedPreKeyRecord) {
-        secure.putString("signed_$userId", encodeB64(record.serialize()))
+        keys.putString("signed_$userId", encodeB64(record.serialize()))
     }
 
     override fun containsSignedPreKey(signedPreKeyId: Int): Boolean =
-        secure.getString("signed_$userId")?.let { SignedPreKeyRecord(decodeB64(it)).id == signedPreKeyId } ?: false
+        keys.getString("signed_$userId")?.let { SignedPreKeyRecord(decodeB64(it)).id == signedPreKeyId } ?: false
 
     override fun removeSignedPreKey(signedPreKeyId: Int) {
-        secure.remove("signed_$userId")
+        keys.remove("signed_$userId")
     }
 
     // ---- post-quantum pre-keys (none are published yet, so the store stays empty) ----
@@ -114,52 +128,33 @@ class SecureSignalStore(
     // ---- sessions ----
 
     override fun loadSession(address: SignalProtocolAddress): SessionRecord =
-        secure.getString(sessionKey(address))?.let { SessionRecord(decodeB64(it)) } ?: SessionRecord()
+        state.session(addressKey(address))?.let { SessionRecord(it) } ?: SessionRecord()
 
     override fun loadExistingSessions(addresses: List<SignalProtocolAddress>): List<SessionRecord> =
         addresses.map { address ->
-            secure.getString(sessionKey(address))?.let { SessionRecord(decodeB64(it)) }
+            state.session(addressKey(address))?.let { SessionRecord(it) }
                 ?: throw NoSessionException("No session for ${address.name}")
         }
 
     override fun getSubDeviceSessions(name: String): List<Int> = emptyList()
 
     override fun storeSession(address: SignalProtocolAddress, record: SessionRecord) {
-        secure.putString(sessionKey(address), encodeB64(record.serialize()))
+        state.saveSession(addressKey(address), record.serialize())
     }
 
     override fun containsSession(address: SignalProtocolAddress): Boolean =
-        secure.getString(sessionKey(address)) != null
+        state.hasSession(addressKey(address))
 
     override fun deleteSession(address: SignalProtocolAddress) {
-        secure.remove(sessionKey(address))
+        state.deleteSession(addressKey(address))
     }
 
     override fun deleteAllSessions(name: String) {
-        secure.remove(sessionKey(SignalProtocolAddress(name, 1)))
+        state.deleteSession(addressKey(SignalProtocolAddress(name, 1)))
     }
 
     // ---- helpers ----
 
-    private fun oneTimeKeys(): List<PreKeyRecord> =
-        secure.getString("one_time_$userId")
-            ?.split(",")
-            ?.filter { it.isNotBlank() }
-            ?.map { PreKeyRecord(decodeB64(it)) }
-            ?: emptyList()
-
-    private fun saveOneTimeKeys(keys: List<PreKeyRecord>) {
-        secure.putString("one_time_$userId", keys.joinToString(",") { encodeB64(it.serialize()) })
-    }
-
-    private fun trustKey(address: SignalProtocolAddress) = "trusted_${userId}_${address.name}_${address.deviceId}"
-
-    private fun sessionKey(address: SignalProtocolAddress) = "session_${userId}_${address.name}_${address.deviceId}"
-
     private fun requireValue(name: String): String =
-        secure.getString(name) ?: throw IllegalStateException("Missing encryption key: $name")
+        keys.getString(name) ?: throw IllegalStateException("Missing encryption key: $name")
 }
-
-internal fun encodeB64(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.NO_WRAP)
-
-internal fun decodeB64(text: String): ByteArray = Base64.decode(text, Base64.NO_WRAP)

@@ -210,8 +210,33 @@ export SUPABASE_ANON_KEY="your-anon-public-key"
 
 ## ডাটাবেস মাইগ্রেশন (Supabase SQL Editor-এ ক্রমানুসারে চালান)
 
-`supabase/migrations/` ফোল্ডারের ফাইলগুলো `0001` থেকে `0014` পর্যন্ত একে একে চালাতে হবে।
+`supabase/migrations/` ফোল্ডারের ফাইলগুলো `0001` থেকে `0018` পর্যন্ত একে একে চালাতে হবে।
 v0.20 এর জন্য `0012` (সত্যিকারের delete-for-everyone, idempotent send) এবং
 v0.21 এর জন্য `0013` (চ্যাট লিস্ট unread/preview, block/report, rate limit, last-seen সেটিং,
 Storage সীমা) এবং
 v0.23 এর জন্য `0014` (প্রোফাইল ছবির bucket) লাগবে। অ্যাপ আপডেটের আগে SQL চালিয়ে নিন।
+
+v0.40 এর জন্য `0018` (E2EE key hardening) লাগবে: reinstall করলে পুরনো one-time key মোছা, শুধু chat-partner বান্ডিল পায়,
+claim-এ rate limit, `peer_identity_key` ও `my_prekey_count`। **অ্যাপ আপডেটের আগে `0018` চালান।**
+
+### E2EE অবস্থা (v0.40)
+- টেক্সট মেসেজ Signal protocol (libsignal) দিয়ে এনক্রিপ্ট হয়। ছবি, ভয়েস ও ফাইল এখনো plaintext।
+- সব encrypt/decrypt একটি app-wide lock-এর ভেতরে চলে (ratchet state নষ্ট হওয়া ঠেকাতে)।
+- পিয়ারের edit এখন প্রাপকের ফোনে দেখা যায় (নতুন ciphertext decrypt হয়)।
+- পিয়ার reinstall করলে পুরনো session বাদ দিয়ে নতুন key দিয়ে session হয়, চ্যাটে "security code changed" নোটিশ আসে।
+- One-time pre-key কমে গেলে (১০-এর নিচে) অ্যাপ নিজে নতুন ৫০টি publish করে।
+- বাকি: safety number যাচাই, signed pre-key rotation, মিডিয়া এনক্রিপশন, একাধিক ডিভাইস।
+
+### v0.41: E2EE state এখন এনক্রিপ্টেড ডাটাবেসে
+- Signal session, one-time pre-key ও কন্টাক্টের identity এখন Room + SQLCipher ডাটাবেসে (আগে SharedPreferences-এ প্রতি মেসেজে পুরো ফাইল লেখা হতো)। ডাটাবেস ভার্সন ৯ (`MIGRATION_8_9`)।
+- প্রাইভেট identity, registration id ও signed pre-key আগের মতোই Keystore-ভিত্তিক `SecureStore`-এ।
+- পুরনো ইনস্টলের ডেটা প্রথম চালুতে নিজে থেকে ডাটাবেসে কপি হয় (`LegacySignalMigration`), তারপর পুরনো এন্ট্রি মোছা হয়।
+- মেসেজ decrypt করার পর plaintext সেভ ও key আপডেট **একই ট্রানজ্যাকশনে**। মাঝখানে অ্যাপ বন্ধ হলে দুটোই বাতিল হয়, পরের sync-এ আবার decrypt হয়, ফলে মেসেজ হারায় না।
+- সুরক্ষিত স্থায়ী স্টোরেজ না থাকলে (ডাটাবেস শুধু মেমরিতে) এনক্রিপশন চালুই হয় না, যাতে restart-এ session হারিয়ে চ্যাট না ভাঙে।
+- `SecureStore.getString` মেইন থ্রেডে আর অপেক্ষা (sleep) করে না।
+- নতুন JVM test: `E2eeRoundTripTest` (দুই ফোনের মেসেজ আদান-প্রদান, উল্টো ক্রম, দ্বিতীয়বার decrypt না হওয়া, rollback, reinstall) ও `LegacySignalMigrationTest`। JVM-এ libsignal native লাইব্রেরি না খুললে এগুলো skip হয়, fail করে না।
+
+### v0.42: আইকন ও এনিমেশন
+- **আইকন:** Back তীর, মেসেজ মেনুতে (Reply, Forward, Pin, Copy, Edit, Delete), Block/Report মেনু ও ডায়ালগ, পিন করা ও reply বারে আইকন, ডেলিভারি টিক (✓ sent, ✓✓ delivered, নীল ✓✓ read), "Sending…/Not sent" আইকন, Forwarded চিহ্ন, লগইন/সাইন-আপ ফিল্ডে আইকন (ইমেইল, পাসওয়ার্ড, নাম, কোড), সার্চে Search ও মুছে ফেলার বাটন, চ্যাট লিস্টে ছবি/ডিলিট আইকন, নিচের ট্যাবে সিলেক্ট হলে ভরাট আইকন, প্রোফাইল ছবিতে ক্যামেরা ব্যাজ, Settings-এ আইকন।
+- **এনিমেশন:** চ্যাট বা প্রোফাইল খুললে পাশ থেকে স্লাইড (ট্যাবগুলো fade), নিচের ট্যাব বার স্লাইড করে সরে যায়; নতুন মেসেজ fade-in হয় ও জায়গা বদলালে গড়িয়ে যায়; reaction pop করে; error/info/reply/pinned/রেকর্ডিং বার খুলে-বন্ধ হয়; পাঠানো বাটন ও মাইক্রোফোন বাটন একে অপরের জায়গায় বদলায়; রেকর্ডিংয়ের সময় লাল ডট স্পন্দিত হয়; উপরে স্ক্রল করলে "নিচে যান" বাটন আসে; ছবি ও প্রোফাইল ছবি লোড হলে ধীরে ফুটে ওঠে; unread ব্যাজ pop করে; চ্যাট লিস্টের সারি নতুন মেসেজে উপরে উঠে আসে; খালি অবস্থার আইকন fade-in হয়।
+- নতুন SQL লাগে না।

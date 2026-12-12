@@ -35,8 +35,8 @@ android {
         applicationId = "com.chatx.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 39
-        versionName = "0.39.0"
+        versionCode = 42
+        versionName = "0.42.0"
 
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")
@@ -111,4 +111,7 @@ dependencies {
     implementation("net.zetetic:sqlcipher-android:${libs.versions.sqlcipher.get()}@aar")
 
     testImplementation(libs.junit)
+    // Real libsignal for the JVM, so the encryption tests can run without a phone.
+    // If its native library cannot load, those tests are skipped rather than failing the build.
+    testImplementation(libs.libsignal.client)
 }

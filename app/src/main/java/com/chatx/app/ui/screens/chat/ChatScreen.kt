@@ -1,5 +1,20 @@
 package com.chatx.app.ui.screens.chat
 
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandVertically
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.shrinkVertically
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -21,8 +36,25 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.automirrored.filled.Forward
+import androidx.compose.material.icons.automirrored.filled.Reply
+import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Done
+import androidx.compose.material.icons.filled.DoneAll
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material.icons.filled.Flag
+import androidx.compose.material.icons.filled.Info
+import androidx.compose.material.icons.filled.KeyboardArrowDown
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Send
+import androidx.compose.material.icons.filled.PushPin
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -31,12 +63,15 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.snapshotFlow
@@ -45,6 +80,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
+import androidx.compose.ui.graphics.Color
+import androidx.compose.foundation.shape.CircleShape
+import com.chatx.app.ui.components.FadeInOnAppear
+import kotlinx.coroutines.launch
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -98,6 +137,7 @@ fun ChatScreen(
 ) {
     val state by viewModel.uiState.collectAsState()
     val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
     val clipboard = LocalClipboardManager.current
     val context = LocalContext.current
 
@@ -207,29 +247,29 @@ fun ChatScreen(
             title = { Text("Message") },
             text = {
                 Column {
-                    MenuItem("Reply") {
+                    MenuItem("Reply", Icons.AutoMirrored.Filled.Reply) {
                         viewModel.setReplyTo(message)
                         menuTarget = null
                     }
-                    MenuItem("Forward") {
+                    MenuItem("Forward", Icons.AutoMirrored.Filled.Forward) {
                         forwardSource = message
                         viewModel.loadForwardTargets()
                         menuTarget = null
                     }
-                    MenuItem(if (message.pinnedAt != null) "Unpin" else "Pin") {
+                    MenuItem(if (message.pinnedAt != null) "Unpin" else "Pin", Icons.Filled.PushPin) {
                         viewModel.togglePin(message)
                         menuTarget = null
                     }
-                    MenuItem("Copy") {
+                    MenuItem("Copy", Icons.Filled.ContentCopy) {
                         clipboard.setText(AnnotatedString(message.body))
                         menuTarget = null
                     }
                     if (isMine) {
-                        MenuItem("Edit") {
+                        MenuItem("Edit", Icons.Filled.Edit) {
                             editTarget = message
                             menuTarget = null
                         }
-                        MenuItem("Delete for everyone") {
+                        MenuItem("Delete for everyone", Icons.Filled.Delete) {
                             deleteTarget = message
                             menuTarget = null
                         }
@@ -246,6 +286,7 @@ fun ChatScreen(
     deleteTarget?.let { message ->
         AlertDialog(
             onDismissRequest = { deleteTarget = null },
+            icon = { Icon(Icons.Filled.Delete, contentDescription = null) },
             title = { Text("Delete for everyone?") },
             text = { Text("This message will be removed for both of you. This cannot be undone.") },
             confirmButton = {
@@ -264,6 +305,7 @@ fun ChatScreen(
     if (reportConfirm) {
         AlertDialog(
             onDismissRequest = { reportConfirm = false },
+            icon = { Icon(Icons.Filled.Flag, contentDescription = null) },
             title = { Text("Report this user?") },
             text = { Text("The app's owner will be told about this chat partner. You can also block them from the menu.") },
             confirmButton = {
@@ -289,7 +331,7 @@ fun ChatScreen(
                 } else {
                     Column {
                         state.forwardTargets.forEach { target ->
-                            MenuItem(target.title) {
+                            MenuItem(target.title, null) {
                                 viewModel.forward(source, target.conversationId)
                                 forwardSource = null
                             }
@@ -340,7 +382,9 @@ fun ChatScreen(
                 .padding(horizontal = 8.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            TextButton(onClick = onBack) { Text("Back") }
+            IconButton(onClick = onBack) {
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
+            }
             // Picture and name together open the person's profile
             Row(
                 modifier = Modifier
@@ -363,13 +407,16 @@ fun ChatScreen(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis
                 )
-                presenceLabel(state.otherLastSeen)?.let { label ->
-                    Text(
-                        text = label,
-                        style = MaterialTheme.typography.labelMedium,
-                        color = if (label == "Online") MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                // "Online" and "last seen ..." fade into each other
+                Crossfade(targetState = presenceLabel(state.otherLastSeen), label = "presence") { label ->
+                    if (label != null) {
+                        Text(
+                            text = label,
+                            style = MaterialTheme.typography.labelMedium,
+                            color = if (label == "Online") MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
                 }
             }
             }
@@ -380,6 +427,7 @@ fun ChatScreen(
                 DropdownMenu(expanded = headerMenuOpen, onDismissRequest = { headerMenuOpen = false }) {
                     DropdownMenuItem(
                         text = { Text(if (state.isBlocked) "Unblock" else "Block") },
+                        leadingIcon = { Icon(Icons.Filled.Block, contentDescription = null) },
                         onClick = {
                             headerMenuOpen = false
                             viewModel.toggleBlock()
@@ -387,6 +435,7 @@ fun ChatScreen(
                     )
                     DropdownMenuItem(
                         text = { Text("Report") },
+                        leadingIcon = { Icon(Icons.Filled.Flag, contentDescription = null) },
                         onClick = {
                             headerMenuOpen = false
                             reportConfirm = true
@@ -397,7 +446,14 @@ fun ChatScreen(
         }
 
         // Latest pinned message
-        state.messages.lastOrNull { it.pinnedAt != null && it.deletedAt == null }?.let { pinned ->
+        val pinnedNow = state.messages.lastOrNull { it.pinnedAt != null && it.deletedAt == null }
+        val pinnedShown = rememberLastNonNull(pinnedNow)
+        AnimatedVisibility(
+            visible = pinnedNow != null,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            pinnedShown?.let { pinned ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -406,6 +462,13 @@ fun ChatScreen(
                     .padding(horizontal = 12.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Icon(
+                    Icons.Filled.PushPin,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Pinned",
@@ -420,7 +483,10 @@ fun ChatScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                TextButton(onClick = { viewModel.togglePin(pinned) }) { Text("Unpin") }
+                IconButton(onClick = { viewModel.togglePin(pinned) }) {
+                    Icon(Icons.Filled.Close, contentDescription = "Unpin")
+                }
+            }
             }
         }
 
@@ -428,13 +494,25 @@ fun ChatScreen(
         Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
             when {
                 state.isLoading -> CircularProgressIndicator(modifier = Modifier.align(Alignment.Center))
-                state.messages.isEmpty() && pendingShown.isEmpty() -> Text(
-                    text = "No messages yet. Say hello!",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center,
+                state.messages.isEmpty() && pendingShown.isEmpty() -> FadeInOnAppear(
                     modifier = Modifier.align(Alignment.Center)
-                )
+                ) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            Icons.Filled.ChatBubbleOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(56.dp)
+                        )
+                        Spacer(modifier = Modifier.size(8.dp))
+                        Text(
+                            text = "No messages yet. Say hello!",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
                 else -> LazyColumn(
                     state = listState,
                     modifier = Modifier.fillMaxSize().padding(horizontal = 12.dp),
@@ -469,12 +547,13 @@ fun ChatScreen(
                         }
                     ) { row ->
                         when (row) {
-                            is ChatRow.DateHeader -> DateHeaderChip(row.label)
+                            is ChatRow.DateHeader -> Box(modifier = Modifier.animateItem()) { DateHeaderChip(row.label) }
                             is ChatRow.MessageItem -> {
                                 val message = row.message
                                 val isMine = message.senderId == state.currentUserId
                                 val quoted = message.replyToId?.let { messagesById[it] }
                                 val deleted = message.deletedAt != null
+                                Box(modifier = Modifier.animateItem()) {
                                 MessageBubble(
                                     message = message,
                                     isMine = isMine,
@@ -501,46 +580,69 @@ fun ChatScreen(
                                     onLongPress = if (deleted) null else ({ menuTarget = message }),
                                     onSwipeReply = if (deleted) null else ({ viewModel.setReplyTo(message) })
                                 )
+                                }
                             }
                         }
                     }
                     items(pendingShown, key = { it.localId }) { pending ->
-                        PendingBubble(
-                            pending = pending,
-                            onRetry = { viewModel.retry(pending.localId) },
-                            onDiscard = { viewModel.discard(pending.localId) }
-                        )
+                        Box(modifier = Modifier.animateItem()) {
+                            PendingBubble(
+                                pending = pending,
+                                onRetry = { viewModel.retry(pending.localId) },
+                                onDiscard = { viewModel.discard(pending.localId) }
+                            )
+                        }
                     }
+                }
+            }
+
+            // Appears when the user has scrolled up, and takes them back to the newest message
+            val canJumpDown by remember { derivedStateOf { listState.canScrollForward } }
+            AnimatedVisibility(
+                visible = canJumpDown && !state.isLoading,
+                modifier = Modifier
+                    .align(Alignment.BottomEnd)
+                    .padding(12.dp),
+                enter = scaleIn() + fadeIn(),
+                exit = scaleOut() + fadeOut()
+            ) {
+                SmallFloatingActionButton(
+                    onClick = {
+                        scope.launch {
+                            val header = if (state.hasMore) 1 else 0
+                            listState.animateScrollToItem(header + rows.size + pendingShown.size - 1)
+                        }
+                    }
+                ) {
+                    Icon(Icons.Filled.KeyboardArrowDown, contentDescription = "Jump to latest message")
                 }
             }
         }
 
-        state.errorMessage?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
-        }
-
-        state.infoMessage?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
-        }
+        AnimatedBanner(state.errorMessage, MaterialTheme.colorScheme.error, Icons.Filled.ErrorOutline)
+        AnimatedBanner(state.infoMessage, MaterialTheme.colorScheme.primary, Icons.Filled.Info)
 
         // Reply preview
-        state.replyTo?.let { target ->
+        val replyShown = rememberLastNonNull(state.replyTo)
+        AnimatedVisibility(
+            visible = state.replyTo != null,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            replyShown?.let { target ->
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
                     .padding(horizontal = 12.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                Icon(
+                    Icons.AutoMirrored.Filled.Reply,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(18.dp)
+                )
+                Spacer(modifier = Modifier.width(8.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
                         text = "Replying to",
@@ -555,27 +657,41 @@ fun ChatScreen(
                         overflow = TextOverflow.Ellipsis
                     )
                 }
-                TextButton(onClick = { viewModel.setReplyTo(null) }) { Text("Cancel") }
+                IconButton(onClick = { viewModel.setReplyTo(null) }) {
+                    Icon(Icons.Filled.Close, contentDescription = "Cancel reply")
+                }
+            }
             }
         }
 
-        if (state.isRecording) {
-            Text(
-                text = "Recording… tap the stop button to send",
-                style = MaterialTheme.typography.labelMedium,
-                color = MaterialTheme.colorScheme.error,
-                modifier = Modifier.padding(horizontal = 16.dp)
-            )
+        AnimatedVisibility(
+            visible = state.isRecording,
+            enter = expandVertically() + fadeIn(),
+            exit = shrinkVertically() + fadeOut()
+        ) {
+            RecordingBanner()
         }
 
         // Input
-        if (state.isBlocked) Text(
-            text = "You blocked this user. Unblock them from the menu to send messages.",
-            style = MaterialTheme.typography.bodyMedium,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            textAlign = TextAlign.Center,
-            modifier = Modifier.fillMaxWidth().padding(16.dp)
-        ) else Row(
+        if (state.isBlocked) Row(
+            modifier = Modifier.fillMaxWidth().padding(16.dp),
+            horizontalArrangement = Arrangement.Center,
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(
+                Icons.Filled.Block,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(18.dp)
+            )
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(
+                text = "You blocked this user. Unblock them from the menu to send messages.",
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                textAlign = TextAlign.Center
+            )
+        } else Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(12.dp),
@@ -598,25 +714,6 @@ fun ChatScreen(
             }
             IconButton(
                 onClick = {
-                    val granted = ContextCompat.checkSelfPermission(
-                        context,
-                        Manifest.permission.RECORD_AUDIO
-                    ) == PackageManager.PERMISSION_GRANTED
-                    if (granted || state.isRecording) {
-                        viewModel.toggleRecording()
-                    } else {
-                        requestMic.launch(Manifest.permission.RECORD_AUDIO)
-                    }
-                },
-                enabled = !state.isUploading && state.conversationId != null
-            ) {
-                Icon(
-                    imageVector = if (state.isRecording) Icons.Filled.Stop else Icons.Filled.Mic,
-                    contentDescription = if (state.isRecording) "Stop recording" else "Record voice message"
-                )
-            }
-            IconButton(
-                onClick = {
                     pickImage.launch(
                         PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)
                     )
@@ -625,20 +722,114 @@ fun ChatScreen(
             ) {
                 Icon(Icons.Filled.Image, contentDescription = "Send image")
             }
-            IconButton(
-                onClick = viewModel::send,
-                enabled = state.draft.isNotBlank() && state.conversationId != null
-            ) {
-                Icon(Icons.Filled.Send, contentDescription = "Send")
+            // With text in the box the button sends; otherwise it records a voice message.
+            AnimatedContent(
+                targetState = state.draft.isNotBlank() && !state.isRecording,
+                transitionSpec = { (scaleIn() + fadeIn()) togetherWith (scaleOut() + fadeOut()) },
+                label = "send-or-record"
+            ) { showSend ->
+                if (showSend) {
+                    IconButton(
+                        onClick = viewModel::send,
+                        enabled = state.conversationId != null
+                    ) {
+                        Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send")
+                    }
+                } else {
+                    IconButton(
+                        onClick = {
+                            val granted = ContextCompat.checkSelfPermission(
+                                context,
+                                Manifest.permission.RECORD_AUDIO
+                            ) == PackageManager.PERMISSION_GRANTED
+                            if (granted || state.isRecording) {
+                                viewModel.toggleRecording()
+                            } else {
+                                requestMic.launch(Manifest.permission.RECORD_AUDIO)
+                            }
+                        },
+                        enabled = !state.isUploading && state.conversationId != null
+                    ) {
+                        Icon(
+                            imageVector = if (state.isRecording) Icons.Filled.Stop else Icons.Filled.Mic,
+                            tint = if (state.isRecording) MaterialTheme.colorScheme.error
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            contentDescription = if (state.isRecording) "Stop recording" else "Record voice message"
+                        )
+                    }
+                }
             }
         }
     }
 }
 
 @Composable
-private fun MenuItem(label: String, onClick: () -> Unit) {
+private fun MenuItem(label: String, icon: ImageVector?, onClick: () -> Unit) {
     TextButton(onClick = onClick, modifier = Modifier.fillMaxWidth()) {
-        Text(label)
+        if (icon != null) {
+            Icon(icon, contentDescription = null, modifier = Modifier.size(20.dp))
+            Spacer(modifier = Modifier.width(12.dp))
+        }
+        Text(label, modifier = Modifier.weight(1f))
+    }
+}
+
+/**
+ * Keeps the last real value while an exit animation plays. Without it, a banner that fades out
+ * would go blank before it has disappeared.
+ */
+@Composable
+private fun <T : Any> rememberLastNonNull(value: T?): T? {
+    var last by remember { mutableStateOf<T?>(null) }
+    LaunchedEffect(value) { if (value != null) last = value }
+    return value ?: last
+}
+
+/** A one-line notice (error or info) that slides open and closed instead of popping in. */
+@Composable
+private fun AnimatedBanner(text: String?, color: Color, icon: ImageVector) {
+    val shown = rememberLastNonNull(text)
+    AnimatedVisibility(
+        visible = text != null,
+        enter = expandVertically() + fadeIn(),
+        exit = shrinkVertically() + fadeOut()
+    ) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(icon, contentDescription = null, tint = color, modifier = Modifier.size(18.dp))
+            Spacer(modifier = Modifier.width(8.dp))
+            Text(text = shown.orEmpty(), style = MaterialTheme.typography.bodyMedium, color = color)
+        }
+    }
+}
+
+/** A red dot that fades in and out while a voice message is being recorded. */
+@Composable
+private fun RecordingBanner() {
+    val pulse by rememberInfiniteTransition(label = "recording").animateFloat(
+        initialValue = 0.3f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(700), RepeatMode.Reverse),
+        label = "recording-dot"
+    )
+    Row(
+        modifier = Modifier.padding(horizontal = 16.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Box(
+            modifier = Modifier
+                .size(10.dp)
+                .alpha(pulse)
+                .background(MaterialTheme.colorScheme.error, CircleShape)
+        )
+        Spacer(modifier = Modifier.width(8.dp))
+        Text(
+            text = "Recording… tap the stop button to send",
+            style = MaterialTheme.typography.labelMedium,
+            color = MaterialTheme.colorScheme.error
+        )
     }
 }
 
@@ -718,13 +909,23 @@ private fun MessageBubble(
                         Spacer(modifier = Modifier.size(4.dp))
                     }
                     if (message.isForwarded && !deleted) {
-                        Text(
-                            text = "Forwarded",
-                            style = MaterialTheme.typography.labelSmall,
-                            fontStyle = FontStyle.Italic,
-                            color = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
-                            else MaterialTheme.colorScheme.onSurfaceVariant
-                        )
+                        val labelColor = if (isMine) MaterialTheme.colorScheme.onPrimary.copy(alpha = 0.8f)
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            Icon(
+                                Icons.AutoMirrored.Filled.Forward,
+                                contentDescription = null,
+                                tint = labelColor,
+                                modifier = Modifier.size(12.dp)
+                            )
+                            Spacer(modifier = Modifier.width(4.dp))
+                            Text(
+                                text = "Forwarded",
+                                style = MaterialTheme.typography.labelSmall,
+                                fontStyle = FontStyle.Italic,
+                                color = labelColor
+                            )
+                        }
                     }
                     if (quoteText != null && !deleted) {
                         Text(
@@ -761,7 +962,11 @@ private fun MessageBubble(
                 }
             }
 
-            if (!deleted && reactions.isNotEmpty()) {
+            AnimatedVisibility(
+                visible = !deleted && reactions.isNotEmpty(),
+                enter = fadeIn() + scaleIn(),
+                exit = fadeOut() + scaleOut()
+            ) {
                 Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                     reactions.groupBy { it.emoji }.forEach { (emoji, list) ->
                         val mine = list.any { it.userId == currentUserId }
@@ -781,7 +986,10 @@ private fun MessageBubble(
                 }
             }
 
-            Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+            Row(
+                horizontalArrangement = Arrangement.spacedBy(6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
                 if (time != null) {
                     Text(
                         text = time,
@@ -797,19 +1005,24 @@ private fun MessageBubble(
                     )
                 }
                 if (!deleted && message.pinnedAt != null) {
-                    Text(
-                        text = "Pinned",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
+                    Icon(
+                        Icons.Filled.PushPin,
+                        contentDescription = "Pinned",
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(14.dp)
                     )
                 }
                 if (status != null) {
-                    Text(
-                        text = status,
-                        style = MaterialTheme.typography.labelSmall,
-                        color = if (status == "Read") MaterialTheme.colorScheme.primary
-                        else MaterialTheme.colorScheme.onSurfaceVariant
-                    )
+                    // One tick = sent, two ticks = delivered, blue ticks = read. They fade into each other.
+                    Crossfade(targetState = status, label = "receipt") { current ->
+                        Icon(
+                            imageVector = if (current == "Sent") Icons.Filled.Done else Icons.Filled.DoneAll,
+                            contentDescription = current,
+                            tint = if (current == "Read") MaterialTheme.colorScheme.primary
+                            else MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(16.dp)
+                        )
+                    }
                 }
             }
         }
@@ -831,7 +1044,7 @@ private fun PendingBubble(
         Box(
             modifier = Modifier
                 .widthIn(max = 280.dp)
-                .alpha(if (pending.failed) 1f else 0.6f)
+                .alpha(animateFloatAsState(if (pending.failed) 1f else 0.6f, label = "pending-alpha").value)
                 .background(
                     color = if (pending.failed) MaterialTheme.colorScheme.errorContainer
                     else MaterialTheme.colorScheme.primary,
@@ -848,6 +1061,13 @@ private fun PendingBubble(
         }
         if (pending.failed) {
             Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.ErrorOutline,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.error,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
                 Text(
                     text = "Not sent",
                     style = MaterialTheme.typography.labelSmall,
@@ -857,11 +1077,20 @@ private fun PendingBubble(
                 TextButton(onClick = onDiscard) { Text("Delete") }
             }
         } else {
-            Text(
-                text = "Sending…",
-                style = MaterialTheme.typography.labelSmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Icon(
+                    Icons.Filled.Schedule,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(12.dp)
+                )
+                Spacer(modifier = Modifier.width(4.dp))
+                Text(
+                    text = "Sending…",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
     }
 }
@@ -885,6 +1114,7 @@ private fun ImageAttachment(url: String?, cacheKey: String?, onError: () -> Unit
             val request = remember(url, cacheKey) {
                 ImageRequest.Builder(context)
                     .data(url)
+                    .crossfade(300)
                     .apply {
                         if (cacheKey != null) {
                             memoryCacheKey(cacheKey)
@@ -1016,10 +1246,12 @@ private fun AudioAttachment(url: String?, label: String) {
                 }
             }
         ) {
-            Icon(
-                imageVector = if (playing) Icons.Filled.Pause else Icons.Filled.PlayArrow,
-                contentDescription = if (playing) "Pause" else "Play"
-            )
+            Crossfade(targetState = playing, label = "play-pause") { isPlaying ->
+                Icon(
+                    imageVector = if (isPlaying) Icons.Filled.Pause else Icons.Filled.PlayArrow,
+                    contentDescription = if (isPlaying) "Pause" else "Play"
+                )
+            }
         }
         Text(
             text = label,

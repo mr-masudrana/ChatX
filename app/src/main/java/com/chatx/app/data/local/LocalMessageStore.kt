@@ -31,6 +31,14 @@ class LocalMessageStore @Inject constructor(
 
     suspend fun save(ownerId: String, message: Message) = saveAll(ownerId, listOf(message))
 
+    /**
+     * Blocking save for use inside a database transaction (see E2eeMessageCodec.decryptAndStore).
+     * Call it on an IO thread only.
+     */
+    fun saveBlocking(ownerId: String, message: Message) {
+        dao().insertAllBlocking(listOf(message.toLocal(ownerId)))
+    }
+
     fun observeLatest(ownerId: String, conversationId: String, limit: Int): Flow<List<Message>> =
         flow { emitAll(dao().observeLatest(ownerId, conversationId, limit)) }
             .map { rows -> rows.map { it.toMessage() } }

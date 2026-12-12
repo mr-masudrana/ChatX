@@ -50,6 +50,7 @@ fun Avatar(
             val request = remember(imageUrl, cacheKey) {
                 ImageRequest.Builder(context)
                     .data(imageUrl)
+                    .crossfade(300)
                     .apply {
                         if (cacheKey != null) {
                             memoryCacheKey(cacheKey)

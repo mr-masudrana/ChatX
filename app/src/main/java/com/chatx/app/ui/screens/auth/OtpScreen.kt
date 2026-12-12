@@ -1,5 +1,7 @@
 package com.chatx.app.ui.screens.auth
 
+import androidx.compose.material.icons.filled.Pin
+import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
@@ -42,7 +44,8 @@ fun OtpScreen(
             value = code,
             onValueChange = { input -> code = input.filter { it.isDigit() }.take(8) },
             label = "Verification code",
-            keyboardType = KeyboardType.Number
+            keyboardType = KeyboardType.Number,
+            leadingIcon = Icons.Filled.Pin
         )
         Spacer(modifier = Modifier.height(24.dp))
         AuthButton(

@@ -1,5 +1,7 @@
 package com.chatx.app.ui.screens.auth
 
+import androidx.compose.material.icons.filled.Person
+import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.height
 import androidx.compose.material3.Text
@@ -43,7 +45,8 @@ fun SignUpScreen(
         AuthTextField(
             value = name,
             onValueChange = { name = it.take(MAX_NAME_LENGTH) },
-            label = "Full name"
+            label = "Full name",
+            leadingIcon = Icons.Filled.Person
         )
         Spacer(modifier = Modifier.height(12.dp))
         AuthTextField(

@@ -12,12 +12,16 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * copy of a conversation, so every schema change needs a real migration.
  */
 @Database(
-    entities = [LocalMessage::class, SyncState::class, PendingLocal::class, CachedConversation::class],
-    version = 8,
+    entities = [
+        LocalMessage::class, SyncState::class, PendingLocal::class, CachedConversation::class,
+        SignalSessionRow::class, SignalPreKeyRow::class, SignalIdentityRow::class
+    ],
+    version = 9,
     exportSchema = true
 )
 abstract class ChatDatabase : RoomDatabase() {
     abstract fun messageDao(): LocalMessageDao
+    abstract fun signalDao(): SignalStateDao
 
     companion object {
         /** Adds edit and delete markers to stored messages. Existing history is kept. */
@@ -81,6 +85,31 @@ abstract class ChatDatabase : RoomDatabase() {
         val MIGRATION_7_8 = object : Migration(7, 8) {
             override fun migrate(db: SupportSQLiteDatabase) {
                 db.execSQL("ALTER TABLE messages ADD COLUMN attachmentName TEXT")
+            }
+        }
+
+        /**
+         * Adds the Signal state (sessions, one-time pre-keys, contact identities). It used to
+         * live in small key-value files; the app copies it over on first start (see
+         * LegacySignalMigration). Existing history is kept.
+         */
+        val MIGRATION_8_9 = object : Migration(8, 9) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS signal_sessions (" +
+                        "ownerId TEXT NOT NULL, address TEXT NOT NULL, record BLOB NOT NULL, " +
+                        "PRIMARY KEY(ownerId, address))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS signal_prekeys (" +
+                        "ownerId TEXT NOT NULL, keyId INTEGER NOT NULL, record BLOB NOT NULL, " +
+                        "PRIMARY KEY(ownerId, keyId))"
+                )
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS signal_identities (" +
+                        "ownerId TEXT NOT NULL, address TEXT NOT NULL, identityKey TEXT NOT NULL, " +
+                        "changed INTEGER NOT NULL, PRIMARY KEY(ownerId, address))"
+                )
             }
         }
     }

@@ -146,6 +146,14 @@ class ChatViewModel @Inject constructor(
                 viewModelScope.launch {
                     try {
                         sessions.ensureSession(otherUserId)
+                        if (sessions.identityChanged(otherUserId)) {
+                            sessions.acknowledgeIdentityChange(otherUserId)
+                            showInfo(
+                                "Your contact's security code has changed (they may have reinstalled the app). " +
+                                    "Verify it with them if this is unexpected.",
+                                durationMs = 10_000
+                            )
+                        }
                     } catch (e: CancellationException) {
                         throw e
                     } catch (e: Exception) {
@@ -490,10 +498,10 @@ class ChatViewModel @Inject constructor(
     }
 
     /** A short confirmation that disappears by itself. */
-    private fun showInfo(text: String) {
+    private fun showInfo(text: String, durationMs: Long = 3_000) {
         setState { it.copy(infoMessage = text) }
         viewModelScope.launch {
-            delay(3_000)
+            delay(durationMs)
             setState { if (it.infoMessage == text) it.copy(infoMessage = null) else it }
         }
     }

@@ -12,6 +12,10 @@ interface LocalMessageDao {
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertAll(messages: List<LocalMessage>)
 
+    /** Same as [insertAll], but blocking, so it can join an open database transaction. */
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    fun insertAllBlocking(messages: List<LocalMessage>)
+
     /** The newest [limit] messages of a conversation, oldest first. */
     @Query(
         """

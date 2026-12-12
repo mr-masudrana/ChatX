@@ -1,5 +1,25 @@
 package com.chatx.app.ui.screens.chats
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.material.icons.filled.Block
+import androidx.compose.material.icons.filled.ChatBubbleOutline
+import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material.icons.filled.SearchOff
+import androidx.compose.material3.Icon
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.text.font.FontWeight
+import com.chatx.app.ui.components.Avatar
+import com.chatx.app.ui.components.FadeInOnAppear
+import androidx.compose.material.icons.Icons
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -64,7 +84,9 @@ fun ChatsScreen(
         AuthTextField(
             value = state.query,
             onValueChange = viewModel::onQueryChange,
-            label = "Search by username"
+            label = "Search by username",
+            leadingIcon = Icons.Filled.Search,
+            clearable = true
         )
         Spacer(modifier = Modifier.height(12.dp))
 
@@ -90,19 +112,32 @@ fun ChatsScreen(
             }
 
             state.conversations.isEmpty() -> CenteredPanel {
-                Text(
-                    text = "No chats yet.\nSearch a username above to start a conversation.",
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    textAlign = TextAlign.Center
-                )
+                FadeInOnAppear {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                        Icon(
+                            Icons.Filled.ChatBubbleOutline,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(64.dp)
+                        )
+                        Spacer(modifier = Modifier.height(12.dp))
+                        Text(
+                            text = "No chats yet.\nSearch a username above to start a conversation.",
+                            style = MaterialTheme.typography.bodyMedium,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            textAlign = TextAlign.Center
+                        )
+                    }
+                }
             }
 
             else -> LazyColumn(modifier = Modifier.weight(1f)) {
                 items(state.conversations, key = { it.conversationId }) { conversation ->
                     PersonRow(
+                        modifier = Modifier.animateItem(),
                         title = conversation.title,
                         subtitle = previewLine(conversation),
+                        subtitleIcon = previewIcon(conversation),
                         time = chatListTime(conversation.lastAt),
                         unread = conversation.unreadCount,
                         onClick = { onOpenChat(conversation.otherUserId, conversation.title, conversation.conversationId) }
@@ -124,18 +159,30 @@ private fun ColumnScope.SearchSection(
         isSearching -> CenteredPanel { CircularProgressIndicator() }
 
         results.isEmpty() -> CenteredPanel {
-            Text(
-                text = "No users found for \"$query\".",
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                textAlign = TextAlign.Center
-            )
+            FadeInOnAppear {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Icon(
+                        Icons.Filled.SearchOff,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(64.dp)
+                    )
+                    Spacer(modifier = Modifier.height(12.dp))
+                    Text(
+                        text = "No users found for \"$query\".",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                }
+            }
         }
 
         else -> LazyColumn(modifier = Modifier.weight(1f)) {
             items(results, key = { it.id }) { profile ->
                 val title = profile.displayName.ifBlank { "@${profile.username.orEmpty()}" }
                 PersonRow(
+                    modifier = Modifier.animateItem(),
                     title = title,
                     subtitle = "@${profile.username.orEmpty()}",
                     onClick = { onOpenChat(profile.id, title, null) }
@@ -166,49 +213,59 @@ private fun previewLine(c: ConversationSummary): String = when {
     else -> "@${c.otherUsername.orEmpty()}"
 }
 
+/** A small icon in front of the preview for photos and deleted messages. */
+private fun previewIcon(c: ConversationSummary): ImageVector? = when {
+    c.lastDeleted -> Icons.Filled.Block
+    c.lastHasAttachment -> Icons.Filled.Image
+    else -> null
+}
+
 @Composable
 private fun PersonRow(
     title: String,
     subtitle: String,
     onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+    subtitleIcon: ImageVector? = null,
     time: String? = null,
     unread: Int = 0
 ) {
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
             .padding(vertical = 10.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(12.dp)
     ) {
-        Box(
-            modifier = Modifier
-                .size(44.dp)
-                .background(MaterialTheme.colorScheme.primaryContainer, CircleShape),
-            contentAlignment = Alignment.Center
-        ) {
-            Text(
-                text = title.trimStart('@').take(1).uppercase(),
-                style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onPrimaryContainer
-            )
-        }
+        Avatar(name = title, imageUrl = null, cacheKey = null, size = 44.dp)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
+                fontWeight = if (unread > 0) FontWeight.Bold else null,
                 color = MaterialTheme.colorScheme.onSurface,
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = subtitle,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                if (subtitleIcon != null) {
+                    Icon(
+                        subtitleIcon,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(16.dp)
+                    )
+                    Spacer(modifier = Modifier.size(4.dp))
+                }
+                Text(
+                    text = subtitle,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         if (time != null || unread > 0) {
             Column(horizontalAlignment = Alignment.End) {
@@ -220,7 +277,15 @@ private fun PersonRow(
                         else MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (unread > 0) {
+                // Keep the last count while the badge shrinks away, so it does not flash "0"
+                var lastUnread by remember { mutableIntStateOf(unread) }
+                LaunchedEffect(unread) { if (unread > 0) lastUnread = unread }
+                val shownUnread = if (unread > 0) unread else lastUnread
+                AnimatedVisibility(
+                    visible = unread > 0,
+                    enter = scaleIn() + fadeIn(),
+                    exit = scaleOut() + fadeOut()
+                ) {
                     Box(
                         modifier = Modifier
                             .padding(top = 4.dp)
@@ -229,7 +294,7 @@ private fun PersonRow(
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
-                            text = if (unread > 99) "99+" else unread.toString(),
+                            text = if (shownUnread > 99) "99+" else shownUnread.toString(),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onPrimary
                         )

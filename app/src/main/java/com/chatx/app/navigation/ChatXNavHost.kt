@@ -1,5 +1,13 @@
 package com.chatx.app.navigation
 
+import androidx.compose.animation.AnimatedContentTransitionScope
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
@@ -10,6 +18,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import android.net.Uri
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.draw.scale
 import androidx.navigation.NavType
 import androidx.navigation.navArgument
 import androidx.compose.runtime.getValue
@@ -30,6 +39,13 @@ import com.chatx.app.ui.screens.userprofile.UserProfileScreen
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.chatx.app.data.crypto.DeviceKeysViewModel
 
+private const val SCREEN_MILLIS = 300
+private const val TAB_MILLIS = 200
+
+/** Screens that open on top of the tabs and slide in from the side. */
+private fun isDetailScreen(route: String?): Boolean =
+    route != null && (route.startsWith("chat/") || route.startsWith("profile/"))
+
 @Composable
 fun ChatXNavHost() {
     // Creates and publishes this device's encryption keys once the user is signed in
@@ -43,7 +59,13 @@ fun ChatXNavHost() {
 
     Scaffold(
         bottomBar = {
-            if (showBottomBar) NavigationBar {
+            // The tab bar slides away when a chat or profile opens, and back when it closes
+            AnimatedVisibility(
+                visible = showBottomBar,
+                enter = slideInVertically(tween(SCREEN_MILLIS)) { it } + fadeIn(tween(SCREEN_MILLIS)),
+                exit = slideOutVertically(tween(SCREEN_MILLIS)) { it } + fadeOut(tween(SCREEN_MILLIS))
+            ) {
+            NavigationBar {
                 BottomNavItem.entries.filter { it.ready }.forEach { item ->
                     val selected = currentDestination?.hierarchy?.any {
                         it.route == item.route
@@ -60,17 +82,69 @@ fun ChatXNavHost() {
                                 restoreState = true
                             }
                         },
-                        icon = { Icon(item.icon, contentDescription = item.label) },
+                        icon = {
+                            // The chosen tab grows a little and switches to the filled icon
+                            val scale by animateFloatAsState(
+                                targetValue = if (selected) 1.15f else 1f,
+                                animationSpec = tween(TAB_MILLIS),
+                                label = "tab-scale"
+                            )
+                            Icon(
+                                imageVector = if (selected) item.icon else item.outlinedIcon,
+                                contentDescription = item.label,
+                                modifier = Modifier.scale(scale)
+                            )
+                        },
                         label = { Text(item.label) }
                     )
                 }
+            }
             }
         }
     ) { innerPadding: PaddingValues ->
         NavHost(
             navController = navController,
             startDestination = BottomNavItem.Chats.route,
-            modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding)
+            modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding),
+            // Chats and profiles slide in from the side; the tabs fade into each other
+            enterTransition = {
+                if (isDetailScreen(targetState.destination.route)) {
+                    slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(SCREEN_MILLIS)) +
+                        fadeIn(tween(SCREEN_MILLIS))
+                } else {
+                    fadeIn(tween(TAB_MILLIS))
+                }
+            },
+            exitTransition = {
+                if (isDetailScreen(targetState.destination.route)) {
+                    slideOutOfContainer(
+                        AnimatedContentTransitionScope.SlideDirection.Start,
+                        tween(SCREEN_MILLIS),
+                        targetOffset = { it / 4 }
+                    ) + fadeOut(tween(SCREEN_MILLIS))
+                } else {
+                    fadeOut(tween(TAB_MILLIS))
+                }
+            },
+            popEnterTransition = {
+                if (isDetailScreen(initialState.destination.route)) {
+                    slideIntoContainer(
+                        AnimatedContentTransitionScope.SlideDirection.End,
+                        tween(SCREEN_MILLIS),
+                        initialOffset = { it / 4 }
+                    ) + fadeIn(tween(SCREEN_MILLIS))
+                } else {
+                    fadeIn(tween(TAB_MILLIS))
+                }
+            },
+            popExitTransition = {
+                if (isDetailScreen(initialState.destination.route)) {
+                    slideOutOfContainer(AnimatedContentTransitionScope.SlideDirection.End, tween(SCREEN_MILLIS)) +
+                        fadeOut(tween(SCREEN_MILLIS))
+                } else {
+                    fadeOut(tween(TAB_MILLIS))
+                }
+            }
         ) {
             composable(BottomNavItem.Chats.route) {
                 ChatsScreen(

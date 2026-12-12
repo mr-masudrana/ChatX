@@ -1,5 +1,11 @@
 package com.chatx.app.ui.components
 
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ColumnScope
@@ -14,6 +20,9 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Email
+import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Visibility
 import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material3.Button
@@ -30,6 +39,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.input.VisualTransformation
@@ -99,19 +109,43 @@ fun AuthTextField(
     label: String,
     modifier: Modifier = Modifier,
     keyboardType: KeyboardType = KeyboardType.Text,
-    isPassword: Boolean = false
+    isPassword: Boolean = false,
+    leadingIcon: ImageVector? = null,
+    clearable: Boolean = false
 ) {
     var passwordVisible by rememberSaveable { mutableStateOf(false) }
 
-    val trailing: @Composable (() -> Unit)? = if (isPassword) {
-        {
-            PasswordVisibilityToggle(
-                visible = passwordVisible,
-                onToggle = { passwordVisible = !passwordVisible }
-            )
+    val trailing: @Composable (() -> Unit)? = when {
+        isPassword -> {
+            {
+                PasswordVisibilityToggle(
+                    visible = passwordVisible,
+                    onToggle = { passwordVisible = !passwordVisible }
+                )
+            }
         }
-    } else {
-        null
+        // A clear button that fades in once there is something to clear
+        clearable -> {
+            {
+                AnimatedVisibility(
+                    visible = value.isNotEmpty(),
+                    enter = fadeIn() + scaleIn(),
+                    exit = fadeOut() + scaleOut()
+                ) {
+                    IconButton(onClick = { onValueChange("") }) {
+                        Icon(Icons.Filled.Close, contentDescription = "Clear")
+                    }
+                }
+            }
+        }
+        else -> null
+    }
+
+    // Email and password fields get their usual icon unless one is given
+    val leading = leadingIcon ?: when {
+        isPassword -> Icons.Filled.Lock
+        keyboardType == KeyboardType.Email -> Icons.Filled.Email
+        else -> null
     }
 
     OutlinedTextField(
@@ -129,6 +163,7 @@ fun AuthTextField(
         } else {
             VisualTransformation.None
         },
+        leadingIcon = leading?.let { icon -> { Icon(icon, contentDescription = null) } },
         trailingIcon = trailing
     )
 }
@@ -161,14 +196,17 @@ fun AuthButton(
             .height(52.dp),
         shape = MaterialTheme.shapes.medium
     ) {
-        if (isLoading) {
-            CircularProgressIndicator(
-                modifier = Modifier.size(22.dp),
-                strokeWidth = 2.dp,
-                color = MaterialTheme.colorScheme.onPrimary
-            )
-        } else {
-            Text(text = text, style = MaterialTheme.typography.titleMedium)
+        // The label and the spinner fade into each other
+        Crossfade(targetState = isLoading, label = "button-loading") { loading ->
+            if (loading) {
+                CircularProgressIndicator(
+                    modifier = Modifier.size(22.dp),
+                    strokeWidth = 2.dp,
+                    color = MaterialTheme.colorScheme.onPrimary
+                )
+            } else {
+                Text(text = text, style = MaterialTheme.typography.titleMedium)
+            }
         }
     }
 }

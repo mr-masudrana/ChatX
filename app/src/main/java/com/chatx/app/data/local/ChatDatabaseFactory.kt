@@ -7,6 +7,14 @@ import net.zetetic.database.sqlcipher.SupportOpenHelperFactory
 object ChatDatabaseFactory {
     private const val DB_NAME = "chatx_local.db"
 
+    /**
+     * False while the database lives only in memory (no secure key storage). The encryption
+     * code must then refuse to run: sessions that vanish on restart would break every chat.
+     */
+    @Volatile
+    var isPersistent: Boolean = false
+        private set
+
     fun create(context: Context): ChatDatabase {
         val app = context.applicationContext
         return when (val key = DatabaseKeyStore.load(app)) {
@@ -23,13 +31,17 @@ object ChatDatabaseFactory {
                         ChatDatabase.MIGRATION_4_5,
                         ChatDatabase.MIGRATION_5_6,
                         ChatDatabase.MIGRATION_6_7,
-                        ChatDatabase.MIGRATION_7_8
+                        ChatDatabase.MIGRATION_7_8,
+                        ChatDatabase.MIGRATION_8_9
                     )
                     .build()
+                    .also { isPersistent = true }
             }
             // No secure key storage: keep history in memory only, never in a readable file.
-            DatabaseKey.Unavailable ->
+            DatabaseKey.Unavailable -> {
+                isPersistent = false
                 Room.inMemoryDatabaseBuilder(app, ChatDatabase::class.java).build()
+            }
         }
     }
 }

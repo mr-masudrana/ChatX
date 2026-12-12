@@ -1,88 +1,103 @@
 package com.chatx.app.data.crypto
 
-import android.content.Context
-import android.util.Base64
-import com.chatx.app.data.security.SecureStore
-import dagger.hilt.android.qualifiers.ApplicationContext
 import io.github.jan.supabase.SupabaseClient
 import io.github.jan.supabase.auth.auth
 import io.github.jan.supabase.postgrest.postgrest
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.signal.libsignal.protocol.IdentityKeyPair
-import org.signal.libsignal.protocol.ecc.Curve
-import org.signal.libsignal.protocol.ecc.ECKeyPair
 import org.signal.libsignal.protocol.state.PreKeyRecord
 import org.signal.libsignal.protocol.state.SignedPreKeyRecord
-import org.signal.libsignal.protocol.util.KeyHelper
 import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 
-private const val FILE_NAME = "chatx_e2ee_keys"
-private const val ONE_TIME_PREKEY_BATCH = 50
+/** When fewer one-time pre-keys than this are left on the server, a new batch is published. */
+private const val LOW_WATERMARK = 10
+
+/** Result of my_prekey_count() (0018). */
+@Serializable
+private data class PrekeyCountRow(
+    @SerialName("available") val available: Int
+)
 
 /**
  * Creates this device's encryption keys and publishes the public parts to the server.
  *
- * Private keys are stored only in [SecureStore] (Keystore-encrypted, on this device).
- * The server receives public keys and one-time pre-keys (see 0016_device_keys.sql).
- * Nothing is encrypted yet: messages still go through the plaintext path until the
- * session step is added.
+ * Private keys never leave the device: the identity and signed pre-key stay in the
+ * Keystore-backed store, one-time pre-keys in the encrypted database (see [SignalStoreProvider]).
+ * The server receives public keys only (see 0016_device_keys.sql). One-time pre-keys are topped
+ * up whenever the server's supply runs low (see 0018).
  */
 @Singleton
 class DeviceKeyManager @Inject constructor(
-    @ApplicationContext private val context: Context,
-    private val client: SupabaseClient
+    private val client: SupabaseClient,
+    private val provider: SignalStoreProvider
 ) {
-    private val store: SecureStore? by lazy { SecureStore.open(context, FILE_NAME) }
+    /** Creates keys on first use, publishes them once, and tops up one-time pre-keys. */
+    suspend fun ensurePublished() = withContext(Dispatchers.IO) {
+        val userId = client.auth.currentUserOrNull()?.id ?: return@withContext
+        val access = provider.open(userId)
+            ?: throw IllegalStateException("Secure key storage is unavailable.")
+        val keys = access.keys
 
-    /** Creates keys on first use, then publishes their public parts once per user. */
-    suspend fun ensurePublished() {
-        val userId = client.auth.currentUserOrNull()?.id ?: return
-        val secure = store ?: throw IllegalStateException("Secure key storage is unavailable.")
-
-        val deviceId = secure.getString("device_$userId") ?: UUID.randomUUID().toString().also {
-            secure.putString("device_$userId", it)
+        val deviceId = synchronized(CryptoLock) {
+            val id = keys.getString("device_$userId") ?: UUID.randomUUID().toString().also {
+                keys.putString("device_$userId", it)
+            }
+            if (keys.getString("identity_$userId") == null) {
+                DeviceKeyGenerator.generate(userId, keys, access.backend)
+            }
+            id
         }
-        if (secure.getString("identity_$userId") == null) {
-            generateKeys(userId, secure)
-        }
-        if (secure.getString("published2_$userId") == "1") return
 
-        publish(userId, deviceId, secure)
-        secure.putString("published2_$userId", "1")
+        if (keys.getString("published2_$userId") != "1") {
+            val all = synchronized(CryptoLock) { access.backend.allPreKeys().map { PreKeyRecord(it) } }
+            publish(userId, deviceId, access, all)
+            keys.putString("published2_$userId", "1")
+        }
+        replenishIfLow(userId, deviceId, access)
     }
 
-    private fun generateKeys(userId: String, secure: SecureStore) {
-        val identity = IdentityKeyPair.generate()
-        val signedKeyPair = Curve.generateKeyPair()
-        val signature = identity.privateKey.calculateSignature(signedKeyPair.publicKey.serialize())
-        val signed = SignedPreKeyRecord(1, System.currentTimeMillis(), signedKeyPair, signature)
-        val oneTime = (1..ONE_TIME_PREKEY_BATCH).map { PreKeyRecord(it, Curve.generateKeyPair()) }
+    /**
+     * Publishes a new batch when the server's supply of unused one-time pre-keys is low.
+     * New keys get fresh ids and are stored on this device BEFORE they are published.
+     */
+    private suspend fun replenishIfLow(userId: String, deviceId: String, access: SignalAccess) {
+        val available = client.postgrest
+            .rpc("my_prekey_count", buildJsonObject { put("p_device_id", deviceId) })
+            .decodeList<PrekeyCountRow>()
+            .firstOrNull()?.available ?: return
+        if (available >= LOW_WATERMARK) return
 
-        secure.putString("registration_$userId", KeyHelper.generateRegistrationId(false).toString())
-        secure.putString("signed_$userId", encode(signed.serialize()))
-        secure.putString("one_time_$userId", oneTime.joinToString(",") { encode(it.serialize()) })
-        // Written last: if an earlier step failed, the next launch starts over cleanly.
-        secure.putString("identity_$userId", encode(identity.serialize()))
+        val fresh = synchronized(CryptoLock) {
+            DeviceKeyGenerator.newOneTimeKeys(userId, access.keys, access.backend)
+        }
+        publish(userId, deviceId, access, fresh)
     }
 
-    private suspend fun publish(userId: String, deviceId: String, secure: SecureStore) {
-        val identity = IdentityKeyPair(decode(secure.getString("identity_$userId")!!))
-        val signed = SignedPreKeyRecord(decode(secure.getString("signed_$userId")!!))
-        val oneTime = secure.getString("one_time_$userId")!!
-            .split(",")
-            .map { PreKeyRecord(decode(it)) }
+    private suspend fun publish(
+        userId: String,
+        deviceId: String,
+        access: SignalAccess,
+        oneTime: List<PreKeyRecord>
+    ) {
+        val keys = access.keys
+        val identity = IdentityKeyPair(decodeB64(keys.getString("identity_$userId")!!))
+        val signed = SignedPreKeyRecord(decodeB64(keys.getString("signed_$userId")!!))
 
         val oneTimeJson: JsonArray = buildJsonArray {
             oneTime.forEach { key ->
                 add(
                     buildJsonObject {
                         put("id", key.id)
-                        put("key", encode(key.keyPair.publicKey.serialize()))
+                        put("key", encodeB64(key.keyPair.publicKey.serialize()))
                     }
                 )
             }
@@ -92,17 +107,13 @@ class DeviceKeyManager @Inject constructor(
             "publish_device_keys",
             buildJsonObject {
                 put("p_device_id", deviceId)
-                put("p_identity_key", encode(identity.publicKey.serialize()))
+                put("p_identity_key", encodeB64(identity.publicKey.serialize()))
                 put("p_signed_prekey_id", signed.id)
-                put("p_signed_prekey", encode(signed.keyPair.publicKey.serialize()))
-                put("p_signed_prekey_signature", encode(signed.signature))
+                put("p_signed_prekey", encodeB64(signed.keyPair.publicKey.serialize()))
+                put("p_signed_prekey_signature", encodeB64(signed.signature))
                 put("p_one_time_prekeys", oneTimeJson)
-                put("p_registration_id", secure.getString("registration_$userId")!!.toInt())
+                put("p_registration_id", keys.getString("registration_$userId")!!.toInt())
             }
         )
     }
-
-    private fun encode(bytes: ByteArray): String = Base64.encodeToString(bytes, Base64.NO_WRAP)
-
-    private fun decode(text: String): ByteArray = Base64.decode(text, Base64.NO_WRAP)
 }

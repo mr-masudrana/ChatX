@@ -31,6 +31,9 @@ import java.util.UUID
 import javax.inject.Inject
 import javax.inject.Singleton
 import com.chatx.app.data.crypto.E2eeMessageCodec
+import com.chatx.app.data.crypto.E2eeSessionManager
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import com.chatx.app.data.local.LocalMessageStore
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.SerialName
@@ -38,6 +41,8 @@ import kotlinx.serialization.Serializable
 
 const val MESSAGE_PAGE_SIZE = 50
 private const val SUBSCRIBE_TIMEOUT_MS = 8_000L
+private const val SESSION_CHECK_INTERVAL_MS = 60_000L
+private const val DECRYPT_CACHE_SIZE = 500
 
 // A column added on the server later must not break live updates in older app versions.
 private val realtimeJson = Json { ignoreUnknownKeys = true }
@@ -49,6 +54,7 @@ private val realtimeJson = Json { ignoreUnknownKeys = true }
 class ChatRepository @Inject constructor(
     private val client: SupabaseClient,
     private val codec: E2eeMessageCodec,
+    private val sessions: E2eeSessionManager,
     private val store: LocalMessageStore
 ) {
     fun currentUserIdOrNull(): String? = client.auth.currentUserOrNull()?.id
@@ -258,30 +264,73 @@ class ChatRepository @Inject constructor(
         return peer
     }
 
-    /** Encrypts text for the other person in [conversationId]. Fails if no session exists yet. */
+    /**
+     * Encrypts text for the other person in [conversationId]. Before encrypting, the session is
+     * checked against the contact's current keys (at most once a minute), so a contact who
+     * reinstalled the app is not sent messages they could never read.
+     */
     private suspend fun encryptFor(conversationId: String, body: String): String {
         val me = currentUserId()
         val peer = peerUserId(conversationId)
-        return codec.encrypt(me, peer, body)
+        try {
+            sessions.ensureSession(peer, maxAgeMs = SESSION_CHECK_INTERVAL_MS)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            // Offline or a server hiccup: fall through and use the session we already have.
+        }
+        return withContext(Dispatchers.IO) { codec.encrypt(me, peer, body) }
             ?: throw IllegalStateException("The secure session is not ready yet. Please try again in a moment.")
     }
 
+    // Plaintext of messages decrypted in this run, keyed by id and edit time. A message can be
+    // decrypted only once, so if the same message arrives twice before it is saved (realtime and
+    // catch-up overlap), the second arrival must reuse the first result.
+    private val decryptedCache = object : LinkedHashMap<String, String>(64, 0.75f, true) {
+        override fun removeEldestEntry(eldest: MutableMap.MutableEntry<String, String>?): Boolean =
+            size > DECRYPT_CACHE_SIZE
+    }
+
+    private fun cacheKey(message: Message): String =
+        "${message.id}|${message.editedAt?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toString() }.getOrDefault(it) }}"
+
     /**
-     * Turns incoming ciphertext into plaintext. A message already stored on this device keeps its
-     * stored text, because a message can be decrypted only once. Messages that cannot be decrypted
-     * stay encrypted and are shown as locked.
+     * Turns incoming ciphertext into plaintext.
+     *
+     * - Your own messages keep the text stored on this device at send time.
+     * - A message already stored here keeps its stored text, unless it was edited since
+     *   (a new edit time means new ciphertext that has to be decrypted).
+     * - A message that cannot be decrypted stays locked, but never replaces text already stored.
      */
     private suspend fun resolveIncoming(messages: List<Message>): List<Message> {
         val me = currentUserIdOrNull() ?: return messages
         if (messages.none { codec.isEncrypted(it.body) }) return messages
         val known = store.knownMessages(me, messages.map { it.id })
-        return messages.map { message ->
-            if (!codec.isEncrypted(message.body)) return@map message
-            val local = known[message.id]
-            if (local != null && !codec.isEncrypted(local.body)) return@map message.copy(body = local.body)
-            if (message.senderId == me) return@map message // our own text is kept on this device at send time
-            val plain = codec.decrypt(me, message.senderId, message.body) ?: return@map message
-            message.copy(body = plain)
+        return withContext(Dispatchers.IO) {
+            messages.map { message ->
+                if (!codec.isEncrypted(message.body)) return@map message
+                val local = known[message.id]
+                val localPlain = local?.takeIf { !codec.isEncrypted(it.body) }
+                if (message.senderId == me) {
+                    return@map if (localPlain != null) message.copy(body = localPlain.body) else message
+                }
+                if (localPlain != null && sameInstant(localPlain.editedAt, message.editedAt)) {
+                    return@map message.copy(body = localPlain.body)
+                }
+                val key = cacheKey(message)
+                val cached = synchronized(decryptedCache) { decryptedCache[key] }
+                if (cached != null) return@map message.copy(body = cached)
+                // The plaintext is saved in the same database transaction as the key update, so a
+                // crash in between cannot lose the message (it is decrypted again next time).
+                val plain = codec.decryptAndStore(me, message.senderId, message.body) { text ->
+                    store.saveBlocking(me, message.copy(body = text))
+                }
+                if (plain == null) {
+                    return@map if (localPlain != null) message.copy(body = localPlain.body) else message
+                }
+                synchronized(decryptedCache) { decryptedCache[key] = plain }
+                message.copy(body = plain)
+            }
         }
     }
 

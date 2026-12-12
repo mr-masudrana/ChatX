@@ -1,13 +1,5 @@
 package com.chatx.app.data.crypto
 
-import android.content.Context
-import com.chatx.app.data.security.SecureStore
-import dagger.hilt.android.qualifiers.ApplicationContext
-import org.signal.libsignal.protocol.SessionCipher
-import org.signal.libsignal.protocol.SignalProtocolAddress
-import org.signal.libsignal.protocol.message.CiphertextMessage
-import org.signal.libsignal.protocol.message.PreKeySignalMessage
-import org.signal.libsignal.protocol.message.SignalMessage
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -18,56 +10,59 @@ const val E2EE_PREFIX = "e2ee1:"
  * Turns plaintext into the encrypted body that is sent, and back again.
  *
  * Body format: `e2ee1:<message type>:<base64 ciphertext>`.
- * Encrypt needs an existing session with the peer. Decrypt works only once per message:
- * the ratchet refuses the same message twice, so callers must keep the plaintext they get.
+ * Encrypt needs an existing session with the peer. A message can be decrypted only once: the
+ * ratchet refuses it a second time. That is why [decryptAndStore] saves the plaintext in the
+ * same database transaction as the key update. If the app dies in between, both are undone and
+ * the message is simply decrypted again next time.
+ *
+ * Every call takes [CryptoLock] first and the database transaction second, always in that order.
+ * These methods block and may create the database: call them off the main thread.
  */
 @Singleton
 class E2eeMessageCodec @Inject constructor(
-    @ApplicationContext private val context: Context
+    private val provider: SignalStoreProvider
 ) {
-    private val store: SecureStore? by lazy { SecureStore.open(context, FILE_NAME) }
-
     fun isEncrypted(body: String): Boolean = body.startsWith(E2EE_PREFIX)
 
     /** Returns the encrypted body, or null if there is no session with [peerId] yet. */
     fun encrypt(me: String, peerId: String, plaintext: String): String? {
-        val secure = store ?: return null
+        val access = open(me) ?: return null
         return try {
-            val signal = SecureSignalStore(secure, me)
-            val address = SignalProtocolAddress(peerId, 1)
-            if (!signal.containsSession(address)) return null
-            val cipher = SessionCipher(signal, signal, signal, signal, signal, address)
-            val message = cipher.encrypt(plaintext.toByteArray(Charsets.UTF_8))
-            E2EE_PREFIX + message.type + ":" + encodeB64(message.serialize())
-        } catch (e: Exception) {
-            null
-        }
-    }
-
-    /** Returns the plaintext, or null if the body is not encrypted or cannot be decrypted. */
-    fun decrypt(me: String, senderId: String, body: String): String? {
-        if (!isEncrypted(body)) return null
-        val secure = store ?: return null
-        return try {
-            val parts = body.removePrefix(E2EE_PREFIX).split(":", limit = 2)
-            if (parts.size != 2) return null
-            val type = parts[0].toInt()
-            val bytes = decodeB64(parts[1])
-            val signal = SecureSignalStore(secure, me)
-            val address = SignalProtocolAddress(senderId, 1)
-            val cipher = SessionCipher(signal, signal, signal, signal, signal, address)
-            val plain = when (type) {
-                CiphertextMessage.PREKEY_TYPE -> cipher.decrypt(PreKeySignalMessage(bytes))
-                CiphertextMessage.WHISPER_TYPE -> cipher.decrypt(SignalMessage(bytes))
-                else -> return null
+            synchronized(CryptoLock) {
+                access.backend.transaction { SignalCipher.encrypt(access.store, peerId, plaintext) }
             }
-            String(plain, Charsets.UTF_8)
         } catch (e: Exception) {
             null
         }
     }
 
-    private companion object {
-        const val FILE_NAME = "chatx_e2ee_keys"
+    /**
+     * Returns the plaintext, or null if the body is not encrypted or cannot be decrypted.
+     * [persist] receives the plaintext and runs inside the same transaction as the key update;
+     * if it throws, the key update is undone and null is returned.
+     */
+    fun decryptAndStore(me: String, senderId: String, body: String, persist: (String) -> Unit): String? {
+        if (!isEncrypted(body)) return null
+        val access = open(me) ?: return null
+        return try {
+            synchronized(CryptoLock) {
+                access.backend.transaction {
+                    val plain = SignalCipher.decrypt(access.store, senderId, body)
+                    persist(plain)
+                    plain
+                }
+            }
+        } catch (e: Exception) {
+            null
+        }
+    }
+
+    fun decrypt(me: String, senderId: String, body: String): String? =
+        decryptAndStore(me, senderId, body) { }
+
+    private fun open(me: String): SignalAccess? = try {
+        provider.open(me)
+    } catch (e: Exception) {
+        null
     }
 }

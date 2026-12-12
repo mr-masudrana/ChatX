@@ -2,6 +2,7 @@ package com.chatx.app.data.security
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.Looper
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
@@ -25,30 +26,38 @@ class SecureStore private constructor(
     private val prefs: SharedPreferences,
     private val secretKey: SecretKey,
     private val legacyFileName: String
-) {
+) : KeyValueStore {
 
-    fun getString(name: String): String? {
+    override fun getString(name: String): String? {
         val stored = prefs.getString(name, null)
         if (stored != null) {
             // A failure right after boot can be brief, so try again before calling the value lost.
+            // Never wait on the main thread: that would freeze the screen. There the value just
+            // reads as missing this time and the caller tries again later.
+            val canWait = !onMainThread()
             repeat(3) { attempt ->
                 decrypt(name, stored)?.let { return it }
-                if (attempt < 2) Thread.sleep(300)
+                if (canWait && attempt < 2) Thread.sleep(300)
             }
         }
         return migrateFromLegacy(name)
     }
 
     /** Returns true only if the value is safely written. */
-    fun putString(name: String, value: String): Boolean = try {
+    override fun putString(name: String, value: String): Boolean = try {
         prefs.edit().putString(name, encrypt(name, value)).commit()
     } catch (e: Exception) {
         false
     }
 
-    fun remove(name: String) {
+    override fun remove(name: String) {
         prefs.edit().remove(name).apply()
     }
+
+    override fun namesWithPrefix(prefix: String): List<String> =
+        prefs.all.keys.filter { it.startsWith(prefix) }
+
+    private fun onMainThread(): Boolean = Looper.myLooper() == Looper.getMainLooper()
 
     private fun encrypt(name: String, value: String): String {
         val cipher = Cipher.getInstance(TRANSFORMATION)
