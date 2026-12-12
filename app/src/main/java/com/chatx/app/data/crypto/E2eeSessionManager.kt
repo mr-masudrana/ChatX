@@ -60,7 +60,7 @@ class E2eeSessionManager @Inject constructor(
         val bundle = PreKeyBundle(
             registrationId,
             1,
-            row.oneTimePreKeyId ?: -1,
+            row.oneTimePreKeyId ?: PreKeyBundle.NULL_PRE_KEY_ID,
             row.oneTimePreKey?.let { Curve.decodePoint(decodeB64(it), 0) },
             row.signedPreKeyId,
             Curve.decodePoint(decodeB64(row.signedPreKey), 0),
@@ -68,7 +68,8 @@ class E2eeSessionManager @Inject constructor(
             IdentityKey(decodeB64(row.identityKey))
         )
 
-        SessionBuilder(SecureSignalStore(secure, me), address).process(bundle)
+        val store = SecureSignalStore(secure, me)
+        SessionBuilder(store, store, store, store, address).process(bundle)
         secure.putString(flag, "1")
     }
 }

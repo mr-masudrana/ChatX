@@ -39,22 +39,3 @@ jobs:
         with:
           name: chatx-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
-      # Diagnostic: prints the libsignal Java API used by the build (the protocol classes
-      # live in the libsignal-client jar, not in the Android .aar). Runs even if the build failed.
-      - name: Dump libsignal API (diagnostic)
-        if: always()
-        run: |
-          JAR=$(find ~/.gradle -name "libsignal-client-*.jar" | grep -v sources | head -1)
-          echo "CLIENT JAR: $JAR"
-          echo "===== matching classes"
-          unzip -l "$JAR" | grep -E "protocol/.*(Store|SessionBuilder|PreKeyBundle|SessionRecord)\.class" || true
-          for c in org.signal.libsignal.protocol.state.SignalProtocolStore \
-                   org.signal.libsignal.protocol.state.IdentityKeyStore \
-                   org.signal.libsignal.protocol.state.PreKeyStore \
-                   org.signal.libsignal.protocol.state.SignedPreKeyStore \
-                   org.signal.libsignal.protocol.state.SessionStore \
-                   org.signal.libsignal.protocol.SessionBuilder \
-                   org.signal.libsignal.protocol.state.PreKeyBundle; do
-            echo "===== $c"
-            javap -cp "$JAR" "$c" 2>&1 || echo "(not found)"
-          done

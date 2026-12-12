@@ -5,13 +5,13 @@ import com.chatx.app.data.security.SecureStore
 import org.signal.libsignal.protocol.IdentityKey
 import org.signal.libsignal.protocol.IdentityKeyPair
 import org.signal.libsignal.protocol.InvalidKeyIdException
+import org.signal.libsignal.protocol.NoSessionException
 import org.signal.libsignal.protocol.SignalProtocolAddress
 import org.signal.libsignal.protocol.state.IdentityKeyStore
 import org.signal.libsignal.protocol.state.PreKeyRecord
 import org.signal.libsignal.protocol.state.PreKeyStore
 import org.signal.libsignal.protocol.state.SessionRecord
 import org.signal.libsignal.protocol.state.SessionStore
-import org.signal.libsignal.protocol.state.SignalProtocolStore
 import org.signal.libsignal.protocol.state.SignedPreKeyRecord
 import org.signal.libsignal.protocol.state.SignedPreKeyStore
 
@@ -19,19 +19,15 @@ import org.signal.libsignal.protocol.state.SignedPreKeyStore
  * Signal protocol state for this device, kept in the Keystore-backed [SecureStore].
  * Every value is encrypted at rest. Nothing here is sent to the server.
  *
- * Limitation for now: one device per user (device id 1). Multi-device comes later.
+ * Implements the four store interfaces that SessionBuilder needs. Limitation for now:
+ * one device per user (device id 1). Multi-device comes later.
  */
 class SecureSignalStore(
     private val secure: SecureStore,
     private val userId: String
-) : SignalProtocolStore, IdentityKeyStore, PreKeyStore, SignedPreKeyStore, SessionStore {
+) : IdentityKeyStore, PreKeyStore, SignedPreKeyStore, SessionStore {
 
-    // The store is one object: each sub-store is this same instance
-    override fun getIdentity(): IdentityKeyStore = this
-    override fun getPreKeyStore(): PreKeyStore = this
-    override fun getSignedPreKeyStore(): SignedPreKeyStore = this
-    override fun getSessionStore(): SessionStore = this
-
+    // ---- identity ----
 
     override fun getIdentityKeyPair(): IdentityKeyPair =
         IdentityKeyPair(decodeB64(requireValue("identity_$userId")))
@@ -57,13 +53,17 @@ class SecureSignalStore(
         return stored == encodeB64(identityKey.serialize())
     }
 
+    override fun getIdentity(address: SignalProtocolAddress): IdentityKey? =
+        secure.getString(trustKey(address))?.let { IdentityKey(decodeB64(it)) }
+
+    // ---- one-time pre-keys ----
+
     override fun loadPreKey(preKeyId: Int): PreKeyRecord =
         oneTimeKeys().firstOrNull { it.id == preKeyId }
             ?: throw InvalidKeyIdException("No pre-key with id $preKeyId")
 
     override fun storePreKey(preKeyId: Int, record: PreKeyRecord) {
-        val keys = oneTimeKeys().filter { it.id != preKeyId } + record
-        saveOneTimeKeys(keys)
+        saveOneTimeKeys(oneTimeKeys().filter { it.id != preKeyId } + record)
     }
 
     override fun containsPreKey(preKeyId: Int): Boolean =
@@ -72,6 +72,8 @@ class SecureSignalStore(
     override fun removePreKey(preKeyId: Int) {
         saveOneTimeKeys(oneTimeKeys().filter { it.id != preKeyId })
     }
+
+    // ---- signed pre-key ----
 
     override fun loadSignedPreKey(signedPreKeyId: Int): SignedPreKeyRecord {
         val record = SignedPreKeyRecord(decodeB64(requireValue("signed_$userId")))
@@ -92,8 +94,16 @@ class SecureSignalStore(
         secure.remove("signed_$userId")
     }
 
+    // ---- sessions ----
+
     override fun loadSession(address: SignalProtocolAddress): SessionRecord =
         secure.getString(sessionKey(address))?.let { SessionRecord(decodeB64(it)) } ?: SessionRecord()
+
+    override fun loadExistingSessions(addresses: List<SignalProtocolAddress>): List<SessionRecord> =
+        addresses.map { address ->
+            secure.getString(sessionKey(address))?.let { SessionRecord(decodeB64(it)) }
+                ?: throw NoSessionException("No session for ${address.name}")
+        }
 
     override fun getSubDeviceSessions(name: String): List<Int> = emptyList()
 
@@ -111,6 +121,8 @@ class SecureSignalStore(
     override fun deleteAllSessions(name: String) {
         secure.remove(sessionKey(SignalProtocolAddress(name, 1)))
     }
+
+    // ---- helpers ----
 
     private fun oneTimeKeys(): List<PreKeyRecord> =
         secure.getString("one_time_$userId")
