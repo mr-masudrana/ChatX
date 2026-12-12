@@ -40,16 +40,15 @@ jobs:
           name: chatx-debug-apk
           path: app/build/outputs/apk/debug/app-debug.apk
 
-      # Diagnostic: prints the libsignal message-encryption API (SessionCipher and its messages).
-      - name: Dump libsignal cipher API (diagnostic)
+      # Diagnostic: the Kyber pre-key store and the message classes (in the message package).
+      - name: Dump libsignal message API (diagnostic)
         if: always()
         run: |
           JAR=$(find ~/.gradle -name "libsignal-client-*.jar" | grep -v sources | head -1)
-          for c in org.signal.libsignal.protocol.SessionCipher \
-                   org.signal.libsignal.protocol.CiphertextMessage \
-                   org.signal.libsignal.protocol.SignalMessage \
-                   org.signal.libsignal.protocol.PreKeySignalMessage \
-                   org.signal.libsignal.protocol.SignalProtocolAddress; do
+          for c in org.signal.libsignal.protocol.state.KyberPreKeyStore \
+                   org.signal.libsignal.protocol.message.CiphertextMessage \
+                   org.signal.libsignal.protocol.message.SignalMessage \
+                   org.signal.libsignal.protocol.message.PreKeySignalMessage; do
             echo "===== $c"
             javap -cp "$JAR" "$c" 2>&1 || echo "(not found)"
           done
