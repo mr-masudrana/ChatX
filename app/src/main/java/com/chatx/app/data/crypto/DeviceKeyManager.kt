@@ -12,6 +12,7 @@ import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.put
 import org.signal.libsignal.protocol.IdentityKeyPair
+import org.signal.libsignal.protocol.ecc.Curve
 import org.signal.libsignal.protocol.ecc.ECKeyPair
 import org.signal.libsignal.protocol.state.PreKeyRecord
 import org.signal.libsignal.protocol.state.SignedPreKeyRecord
@@ -57,10 +58,10 @@ class DeviceKeyManager @Inject constructor(
 
     private fun generateKeys(userId: String, secure: SecureStore) {
         val identity = IdentityKeyPair.generate()
-        val signedKeyPair = ECKeyPair.generate()
+        val signedKeyPair = Curve.generateKeyPair()
         val signature = identity.privateKey.calculateSignature(signedKeyPair.publicKey.serialize())
         val signed = SignedPreKeyRecord(1, System.currentTimeMillis(), signedKeyPair, signature)
-        val oneTime = (1..ONE_TIME_PREKEY_BATCH).map { PreKeyRecord(it, ECKeyPair.generate()) }
+        val oneTime = (1..ONE_TIME_PREKEY_BATCH).map { PreKeyRecord(it, Curve.generateKeyPair()) }
 
         secure.putString("registration_$userId", KeyHelper.generateRegistrationId(false).toString())
         secure.putString("signed_$userId", encode(signed.serialize()))
