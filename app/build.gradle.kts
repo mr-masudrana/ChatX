@@ -35,8 +35,8 @@ android {
         applicationId = "com.chatx.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 42
-        versionName = "0.42.0"
+        versionCode = 43
+        versionName = "0.42.1"
 
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")
@@ -113,5 +113,6 @@ dependencies {
     testImplementation(libs.junit)
     // Real libsignal for the JVM, so the encryption tests can run without a phone.
     // If its native library cannot load, those tests are skipped rather than failing the build.
-    testImplementation(libs.libsignal.client)
+    // Written out in full (like sqlcipher above) so the build does not depend on a catalog entry.
+    testImplementation("org.signal:libsignal-client:${libs.versions.libsignal.get()}")
 }
