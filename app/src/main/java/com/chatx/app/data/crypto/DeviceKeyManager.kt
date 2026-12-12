@@ -50,10 +50,10 @@ class DeviceKeyManager @Inject constructor(
         if (secure.getString("identity_$userId") == null) {
             generateKeys(userId, secure)
         }
-        if (secure.getString("published_$userId") == "1") return
+        if (secure.getString("published2_$userId") == "1") return
 
         publish(userId, deviceId, secure)
-        secure.putString("published_$userId", "1")
+        secure.putString("published2_$userId", "1")
     }
 
     private fun generateKeys(userId: String, secure: SecureStore) {
@@ -97,6 +97,7 @@ class DeviceKeyManager @Inject constructor(
                 put("p_signed_prekey", encode(signed.keyPair.publicKey.serialize()))
                 put("p_signed_prekey_signature", encode(signed.signature))
                 put("p_one_time_prekeys", oneTimeJson)
+                put("p_registration_id", secure.getString("registration_$userId")!!.toInt())
             }
         )
     }

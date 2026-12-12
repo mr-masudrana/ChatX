@@ -29,6 +29,7 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import java.util.UUID
 import javax.inject.Inject
+import com.chatx.app.data.crypto.E2eeSessionManager
 import com.chatx.app.data.media.VoiceRecorder
 
 const val MAX_MESSAGE_LENGTH = 4000
@@ -99,6 +100,7 @@ class ChatViewModel @Inject constructor(
     private val store: LocalMessageStore,
     private val media: MediaProcessor,
     private val voice: VoiceRecorder,
+    private val sessions: E2eeSessionManager,
     private val profiles: ProfileRepository,
     savedStateHandle: SavedStateHandle
 ) : BaseViewModel<ChatUiState>(ChatUiState()) {
@@ -140,6 +142,16 @@ class ChatViewModel @Inject constructor(
                 val conversationId = knownConversationId
                     ?: repository.getOrCreateConversation(otherUserId)
                 setState { it.copy(conversationId = conversationId) }
+                // Start the encrypted session in the background; messages do not wait for it
+                viewModelScope.launch {
+                    try {
+                        sessions.ensureSession(otherUserId)
+                    } catch (e: CancellationException) {
+                        throw e
+                    } catch (e: Exception) {
+                        // Retried the next time this chat opens
+                    }
+                }
 
                 observeLocal(me, conversationId)
                 // Subscribe first, then sync, so nothing sent in between is missed.
