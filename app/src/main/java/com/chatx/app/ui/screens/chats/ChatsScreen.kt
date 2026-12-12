@@ -27,11 +27,13 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.chatx.app.data.chat.ConversationSummary
+import com.chatx.app.ui.screens.chat.chatListTime
 import com.chatx.app.data.chat.title
 import com.chatx.app.data.profile.Profile
 import com.chatx.app.ui.components.AuthTextField
@@ -100,8 +102,9 @@ fun ChatsScreen(
                 items(state.conversations, key = { it.conversationId }) { conversation ->
                     PersonRow(
                         title = conversation.title,
-                        subtitle = conversation.lastBody?.take(60)
-                            ?: "@${conversation.otherUsername.orEmpty()}",
+                        subtitle = previewLine(conversation),
+                        time = chatListTime(conversation.lastAt),
+                        unread = conversation.unreadCount,
                         onClick = { onOpenChat(conversation.otherUserId, conversation.title, conversation.conversationId) }
                     )
                 }
@@ -154,8 +157,23 @@ private fun ColumnScope.CenteredPanel(content: @Composable () -> Unit) {
     }
 }
 
+/** What the second line of a chat shows: the last message, or a note for photos and deleted messages. */
+private fun previewLine(c: ConversationSummary): String = when {
+    c.lastDeleted -> "This message was deleted"
+    c.lastHasAttachment && c.lastBody.isNullOrBlank() -> "Photo"
+    c.lastHasAttachment -> "Photo: ${c.lastBody.orEmpty().take(50)}"
+    !c.lastBody.isNullOrEmpty() -> c.lastBody.take(60)
+    else -> "@${c.otherUsername.orEmpty()}"
+}
+
 @Composable
-private fun PersonRow(title: String, subtitle: String, onClick: () -> Unit) {
+private fun PersonRow(
+    title: String,
+    subtitle: String,
+    onClick: () -> Unit,
+    time: String? = null,
+    unread: Int = 0
+) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -176,17 +194,48 @@ private fun PersonRow(title: String, subtitle: String, onClick: () -> Unit) {
                 color = MaterialTheme.colorScheme.onPrimaryContainer
             )
         }
-        Column {
+        Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
             Text(
                 text = subtitle,
                 style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
             )
+        }
+        if (time != null || unread > 0) {
+            Column(horizontalAlignment = Alignment.End) {
+                if (time != null) {
+                    Text(
+                        text = time,
+                        style = MaterialTheme.typography.labelSmall,
+                        color = if (unread > 0) MaterialTheme.colorScheme.primary
+                        else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+                if (unread > 0) {
+                    Box(
+                        modifier = Modifier
+                            .padding(top = 4.dp)
+                            .background(MaterialTheme.colorScheme.primary, CircleShape)
+                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Text(
+                            text = if (unread > 99) "99+" else unread.toString(),
+                            style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                    }
+                }
+            }
         }
     }
 }

@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -19,9 +20,12 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Send
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -34,12 +38,14 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.font.FontStyle
@@ -54,6 +60,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.layout.ContentScale
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import com.chatx.app.data.chat.Message
@@ -83,6 +90,8 @@ fun ChatScreen(
     var editTarget by remember { mutableStateOf<Message?>(null) }
     var forwardSource by remember { mutableStateOf<Message?>(null) }
     var deleteTarget by remember { mutableStateOf<Message?>(null) }
+    var headerMenuOpen by remember { mutableStateOf(false) }
+    var reportConfirm by remember { mutableStateOf(false) }
 
     // Tell the ViewModel when the chat is on screen, so incoming messages count as read.
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -103,13 +112,32 @@ fun ChatScreen(
     // A message the server already confirmed is shown once, not also as "sending".
     val pendingShown = state.pending.filter { p -> state.messages.none { it.id == p.localId } }
     val lastMessageId = state.messages.lastOrNull()?.id
-    LaunchedEffect(lastMessageId, pendingShown.size) {
-        val headerCount = if (state.hasMore) 1 else 0
-        val total = headerCount + rows.size + pendingShown.size
-        if (state.messages.size + pendingShown.size > 0) {
-            listState.animateScrollToItem(total - 1)
+
+    // Jump to the newest message when the chat opens, when the user sent something, or when they
+    // were already at the bottom. Someone reading older messages is not pulled away from them.
+    var stickToBottom by remember { mutableStateOf(true) }
+    var firstScrollDone by remember { mutableStateOf(false) }
+    LaunchedEffect(listState) {
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling) stickToBottom = !listState.canScrollForward
         }
     }
+    val lastIsMine = state.messages.lastOrNull()?.senderId == state.currentUserId
+    LaunchedEffect(lastMessageId, pendingShown.size) {
+        if (state.messages.size + pendingShown.size == 0) return@LaunchedEffect
+        val headerCount = if (state.hasMore) 1 else 0
+        val total = headerCount + rows.size + pendingShown.size
+        when {
+            !firstScrollDone -> {
+                listState.scrollToItem(total - 1)
+                firstScrollDone = true
+            }
+            stickToBottom || pendingShown.isNotEmpty() || lastIsMine -> listState.animateScrollToItem(total - 1)
+        }
+    }
+
+    // Replies look up their quoted message by id
+    val messagesById = remember(state.messages) { state.messages.associateBy { it.id } }
 
     // Tap: emoji picker
     reactTarget?.let { message ->
@@ -196,6 +224,24 @@ fun ChatScreen(
         )
     }
 
+    // Report
+    if (reportConfirm) {
+        AlertDialog(
+            onDismissRequest = { reportConfirm = false },
+            title = { Text("Report this user?") },
+            text = { Text("The app's owner will be told about this chat partner. You can also block them from the menu.") },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.reportUser()
+                    reportConfirm = false
+                }) { Text("Report") }
+            },
+            dismissButton = {
+                TextButton(onClick = { reportConfirm = false }) { Text("Cancel") }
+            }
+        )
+    }
+
     // Forward: choose a chat
     forwardSource?.let { source ->
         AlertDialog(
@@ -250,7 +296,7 @@ fun ChatScreen(
         )
     }
 
-    Column(modifier = Modifier.fillMaxSize()) {
+    Column(modifier = Modifier.fillMaxSize().imePadding()) {
         // Header
         Row(
             modifier = Modifier
@@ -275,6 +321,28 @@ fun ChatScreen(
                     )
                 }
             }
+            Spacer(modifier = Modifier.weight(1f))
+            Box {
+                IconButton(onClick = { headerMenuOpen = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+                }
+                DropdownMenu(expanded = headerMenuOpen, onDismissRequest = { headerMenuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(if (state.isBlocked) "Unblock" else "Block") },
+                        onClick = {
+                            headerMenuOpen = false
+                            viewModel.toggleBlock()
+                        }
+                    )
+                    DropdownMenuItem(
+                        text = { Text("Report") },
+                        onClick = {
+                            headerMenuOpen = false
+                            reportConfirm = true
+                        }
+                    )
+                }
+            }
         }
 
         // Latest pinned message
@@ -294,7 +362,7 @@ fun ChatScreen(
                         color = MaterialTheme.colorScheme.primary
                     )
                     Text(
-                        text = pinned.body,
+                        text = previewText(pinned),
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         maxLines = 1,
@@ -354,9 +422,7 @@ fun ChatScreen(
                             is ChatRow.MessageItem -> {
                                 val message = row.message
                                 val isMine = message.senderId == state.currentUserId
-                                val quoted = message.replyToId?.let { id ->
-                                    state.messages.firstOrNull { it.id == id }
-                                }
+                                val quoted = message.replyToId?.let { messagesById[it] }
                                 val deleted = message.deletedAt != null
                                 MessageBubble(
                                     message = message,
@@ -374,6 +440,10 @@ fun ChatScreen(
                                     time = formatTime(message.createdAt),
                                     hasAttachment = message.attachmentPath != null,
                                     attachmentUrl = message.attachmentPath?.let { state.imageUrls[it] },
+                                    attachmentKey = message.attachmentPath,
+                                    onImageError = {
+                                        message.attachmentPath?.let { viewModel.refreshImageUrl(it) }
+                                    },
                                     onTap = if (deleted) null else ({ reactTarget = message }),
                                     onLongPress = if (deleted) null else ({ menuTarget = message }),
                                     onSwipeReply = if (deleted) null else ({ viewModel.setReplyTo(message) })
@@ -397,6 +467,15 @@ fun ChatScreen(
                 text = it,
                 style = MaterialTheme.typography.bodyMedium,
                 color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(horizontal = 16.dp)
+            )
+        }
+
+        state.infoMessage?.let {
+            Text(
+                text = it,
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.primary,
                 modifier = Modifier.padding(horizontal = 16.dp)
             )
         }
@@ -428,7 +507,13 @@ fun ChatScreen(
         }
 
         // Input
-        Row(
+        if (state.isBlocked) Text(
+            text = "You blocked this user. Unblock them from the menu to send messages.",
+            style = MaterialTheme.typography.bodyMedium,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            textAlign = TextAlign.Center,
+            modifier = Modifier.fillMaxWidth().padding(16.dp)
+        ) else Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(12.dp),
@@ -471,16 +556,19 @@ private fun MenuItem(label: String, onClick: () -> Unit) {
 }
 
 /** A short text for a message, used in reply previews. */
-private fun previewText(message: Message): String =
-    if (message.deletedAt != null) "This message was deleted" else message.body.take(80)
+private fun previewText(message: Message): String = when {
+    message.deletedAt != null -> "This message was deleted"
+    message.body.isBlank() && message.attachmentPath != null -> "Photo"
+    else -> message.body.take(80)
+}
 
 /**
  * "Read" if the other person has read up to this message, "Delivered" if their device has
- * saved it, otherwise "Sent". Timestamps are compared as text, which matches the sync cursor.
+ * saved it, otherwise "Sent". Timestamps are compared as moments in time, not as text.
  */
 private fun receiptStatus(message: Message, deliveredUpTo: String?, readUpTo: String?): String = when {
-    readUpTo != null && message.createdAt <= readUpTo -> "Read"
-    deliveredUpTo != null && message.createdAt <= deliveredUpTo -> "Delivered"
+    isAtOrBefore(message.createdAt, readUpTo) -> "Read"
+    isAtOrBefore(message.createdAt, deliveredUpTo) -> "Delivered"
     else -> "Sent"
 }
 
@@ -496,6 +584,8 @@ private fun MessageBubble(
     time: String?,
     hasAttachment: Boolean,
     attachmentUrl: String?,
+    attachmentKey: String?,
+    onImageError: () -> Unit,
     onTap: (() -> Unit)?,
     onLongPress: (() -> Unit)?,
     onSwipeReply: (() -> Unit)?
@@ -529,7 +619,7 @@ private fun MessageBubble(
             ) {
                 Column {
                     if (hasAttachment && !deleted) {
-                        ImageAttachment(url = attachmentUrl)
+                        ImageAttachment(url = attachmentUrl, cacheKey = attachmentKey, onError = onImageError)
                         Spacer(modifier = Modifier.size(4.dp))
                     }
                     if (message.isForwarded && !deleted) {
@@ -565,7 +655,7 @@ private fun MessageBubble(
                             fontStyle = FontStyle.Italic,
                             color = MaterialTheme.colorScheme.onSurfaceVariant
                         )
-                    } else {
+                    } else if (message.body.isNotEmpty()) {
                         Text(
                             text = message.body,
                             style = MaterialTheme.typography.bodyLarge,
@@ -683,7 +773,7 @@ private fun PendingBubble(
 
 
 @Composable
-private fun ImageAttachment(url: String?) {
+private fun ImageAttachment(url: String?, cacheKey: String?, onError: () -> Unit) {
     Box(
         modifier = Modifier
             .size(220.dp)
@@ -694,8 +784,23 @@ private fun ImageAttachment(url: String?) {
         if (url == null) {
             CircularProgressIndicator(modifier = Modifier.size(24.dp))
         } else {
+            val context = LocalContext.current
+            // The link changes every hour, the photo does not: cache it under the file path so it
+            // is downloaded once. A failed load (expired link) asks for a fresh link.
+            val request = remember(url, cacheKey) {
+                ImageRequest.Builder(context)
+                    .data(url)
+                    .apply {
+                        if (cacheKey != null) {
+                            memoryCacheKey(cacheKey)
+                            diskCacheKey(cacheKey)
+                        }
+                    }
+                    .build()
+            }
             AsyncImage(
-                model = url,
+                model = request,
+                onError = { onError() },
                 contentDescription = "Image",
                 contentScale = ContentScale.Crop,
                 modifier = Modifier.size(220.dp)

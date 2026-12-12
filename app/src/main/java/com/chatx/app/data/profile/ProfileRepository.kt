@@ -37,6 +37,11 @@ class ProfileRepository @Inject constructor(
         }
     }
 
+    /** Turns "last seen" on or off for everyone. Off also clears the stored value. */
+    suspend fun setShowLastSeen(show: Boolean) {
+        client.postgrest.rpc("set_show_last_seen", buildJsonObject { put("show", show) })
+    }
+
     /**
      * Finds users whose username starts with [prefix] (3-20 characters).
      * Goes through the `search_profiles` database function, because profiles of

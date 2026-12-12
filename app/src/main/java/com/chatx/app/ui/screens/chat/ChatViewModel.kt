@@ -42,6 +42,13 @@ private const val RECONNECT_MIN_MILLIS = 2_000L
 private const val RECONNECT_MAX_MILLIS = 30_000L
 private const val LIVE_PAUSED_NOTICE = "Live updates paused. Reconnecting..."
 
+// Photo links are valid for one hour (see ChatRepository.signedUrl); renew them 5 minutes early.
+private const val SIGNED_URL_VALID_MILLIS = 60 * 60_000L
+private const val SIGNED_URL_RENEW_MARGIN_MILLIS = 5 * 60_000L
+
+// A photo that still fails to load gets a new link at most this often.
+private const val IMAGE_RETRY_MIN_MILLIS = 30_000L
+
 // Upper bound for one catch-up run (40 pages x 50 = 2000 missed messages).
 private const val MAX_CATCH_UP_PAGES = 40
 
@@ -71,6 +78,8 @@ data class ChatUiState(
     val hasMore: Boolean = false,
     val isLoadingOlder: Boolean = false,
     val draft: String = "",
+    val isBlocked: Boolean = false,
+    val infoMessage: String? = null,
     val errorMessage: String? = null
 )
 
@@ -131,6 +140,7 @@ class ChatViewModel @Inject constructor(
                 startReactionUpdates(conversationId)
                 startReceiptUpdates(conversationId)
                 startPresence()
+                loadBlockState()
                 restorePending(me, conversationId)
                 sync(me, conversationId)
             } catch (e: CancellationException) {
@@ -338,6 +348,7 @@ class ChatViewModel @Inject constructor(
         updateHeartbeat(isVisible)
         if (isVisible) viewModelScope.launch { refreshPresence() }
         val conversationId = uiState.value.conversationId ?: return
+        if (isVisible) ensureImageUrls(uiState.value.messages)
         if (isVisible && initialSyncDone) {
             // Coming back to the chat: pick up anything missed while it was in the background.
             uiState.value.currentUserId?.let { me ->
@@ -442,19 +453,71 @@ class ChatViewModel @Inject constructor(
     }
 
     /** Sends a copy of the message to another chat, marked as forwarded. */
+    /** Forwards a text or photo message to another chat and says so when it is done. */
     fun forward(message: Message, targetConversationId: String) {
-        if (message.deletedAt != null || message.body.isBlank()) return
+        if (message.deletedAt != null || (message.body.isBlank() && message.attachmentPath == null)) return
         viewModelScope.launch {
             try {
-                repository.sendMessage(
-                    conversationId = targetConversationId,
-                    body = message.body,
-                    isForwarded = true
-                )
+                repository.forwardMessage(message, targetConversationId)
+                showInfo("Forwarded")
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
                 val error = userMessage(e, "Could not forward the message.")
+                setState { it.copy(errorMessage = error) }
+            }
+        }
+    }
+
+    /** A short confirmation that disappears by itself. */
+    private fun showInfo(text: String) {
+        setState { it.copy(infoMessage = text) }
+        viewModelScope.launch {
+            delay(3_000)
+            setState { if (it.infoMessage == text) it.copy(infoMessage = null) else it }
+        }
+    }
+
+    private fun loadBlockState() {
+        viewModelScope.launch {
+            try {
+                val blocked = repository.isBlocked(otherUserId)
+                setState { it.copy(isBlocked = blocked) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Unknown state: leave the chat usable.
+            }
+        }
+    }
+
+    /** Blocks or unblocks the other person. While blocked, neither of you can send messages here. */
+    fun toggleBlock() {
+        val block = !uiState.value.isBlocked
+        viewModelScope.launch {
+            try {
+                if (block) repository.blockUser(otherUserId) else repository.unblockUser(otherUserId)
+                setState { it.copy(isBlocked = block) }
+                showInfo(if (block) "User blocked" else "User unblocked")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val error = userMessage(e, "Could not update the block.")
+                setState { it.copy(errorMessage = error) }
+            }
+        }
+    }
+
+    /** Sends a report about the other person to the app's owner. */
+    fun reportUser() {
+        viewModelScope.launch {
+            try {
+                repository.reportUser(otherUserId, "Reported from chat")
+                showInfo("Report sent")
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val error = userMessage(e, "Could not send the report.")
                 setState { it.copy(errorMessage = error) }
             }
         }
@@ -506,7 +569,7 @@ class ChatViewModel @Inject constructor(
     private fun startPresence() {
         viewModelScope.launch {
             while (true) {
-                refreshPresence()
+                if (visible) refreshPresence()
                 delay(PRESENCE_REFRESH_MILLIS)
             }
         }
@@ -546,23 +609,44 @@ class ChatViewModel @Inject constructor(
     }
 
     /** Fetches a temporary link for each attachment that is not yet known. */
+    // Link bookkeeping. Only touched from the main thread (inside viewModelScope).
+    private val urlExpiresAt = mutableMapOf<String, Long>()
+    private val urlRequested = mutableSetOf<String>()
+    private val urlLastRetry = mutableMapOf<String, Long>()
+
+    /** Makes sure every photo in [messages] has a link that is still valid for a while. */
     private fun ensureImageUrls(messages: List<Message>) {
-        val known = uiState.value.imageUrls
-        val missing = messages.mapNotNull { it.attachmentPath }
-            .filter { it !in known }
+        val now = System.currentTimeMillis()
+        messages.mapNotNull { it.attachmentPath }
             .distinct()
-        for (path in missing) {
-            viewModelScope.launch {
-                try {
-                    val url = repository.signedUrl(path)
-                    setState { state -> state.copy(imageUrls = state.imageUrls + (path to url)) }
-                } catch (e: CancellationException) {
-                    throw e
-                } catch (e: Exception) {
-                    // The placeholder stays. It is retried the next time messages load.
-                }
+            .filter { (urlExpiresAt[it] ?: 0L) - SIGNED_URL_RENEW_MARGIN_MILLIS < now }
+            .forEach { signImageUrl(it) }
+    }
+
+    private fun signImageUrl(path: String) {
+        if (!urlRequested.add(path)) return // already being requested
+        viewModelScope.launch {
+            try {
+                val url = repository.signedUrl(path)
+                urlExpiresAt[path] = System.currentTimeMillis() + SIGNED_URL_VALID_MILLIS
+                setState { state -> state.copy(imageUrls = state.imageUrls + (path to url)) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // The placeholder stays. It is retried the next time messages load.
+            } finally {
+                urlRequested.remove(path)
             }
         }
+    }
+
+    /** Called when a photo failed to load (often an expired link): ask for a fresh one. */
+    fun refreshImageUrl(path: String) {
+        val now = System.currentTimeMillis()
+        if (now - (urlLastRetry[path] ?: 0L) < IMAGE_RETRY_MIN_MILLIS) return
+        urlLastRetry[path] = now
+        urlExpiresAt.remove(path)
+        signImageUrl(path)
     }
 
     fun loadOlder() {

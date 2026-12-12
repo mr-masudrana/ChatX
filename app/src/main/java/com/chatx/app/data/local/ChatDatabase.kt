@@ -12,9 +12,9 @@ import androidx.sqlite.db.SupportSQLiteDatabase
  * copy of a conversation, so every schema change needs a real migration.
  */
 @Database(
-    entities = [LocalMessage::class, SyncState::class, PendingLocal::class],
-    version = 6,
-    exportSchema = false
+    entities = [LocalMessage::class, SyncState::class, PendingLocal::class, CachedConversation::class],
+    version = 7,
+    exportSchema = true
 )
 abstract class ChatDatabase : RoomDatabase() {
     abstract fun messageDao(): LocalMessageDao
@@ -51,6 +51,20 @@ abstract class ChatDatabase : RoomDatabase() {
                         "ownerId TEXT NOT NULL, localId TEXT NOT NULL, conversationId TEXT NOT NULL, " +
                         "body TEXT NOT NULL, replyToId TEXT, queuedAt INTEGER NOT NULL, " +
                         "PRIMARY KEY(ownerId, localId))"
+                )
+            }
+        }
+
+        /** Adds the saved copy of the chat list, so it also opens without a network. */
+        val MIGRATION_6_7 = object : Migration(6, 7) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS cached_conversations (" +
+                        "ownerId TEXT NOT NULL, conversationId TEXT NOT NULL, otherUserId TEXT NOT NULL, " +
+                        "otherDisplayName TEXT NOT NULL, otherUsername TEXT, lastBody TEXT, lastAt TEXT, " +
+                        "lastHasAttachment INTEGER NOT NULL, lastDeleted INTEGER NOT NULL, " +
+                        "unreadCount INTEGER NOT NULL, position INTEGER NOT NULL, " +
+                        "PRIMARY KEY(ownerId, conversationId))"
                 )
             }
         }

@@ -1,5 +1,7 @@
 package com.chatx.app.data.local
 
+import androidx.room.withTransaction
+import com.chatx.app.data.chat.ConversationSummary
 import com.chatx.app.data.chat.Message
 import dagger.Lazy
 import kotlinx.coroutines.Dispatchers
@@ -45,6 +47,21 @@ class LocalMessageStore @Inject constructor(
 
     suspend fun syncedUpTo(ownerId: String, conversationId: String): String? =
         withContext(Dispatchers.IO) { dao().syncedUpTo(ownerId, conversationId) }
+
+    suspend fun cachedConversations(ownerId: String): List<ConversationSummary> =
+        withContext(Dispatchers.IO) { dao().cachedConversations(ownerId).map { it.toSummary() } }
+
+    /** Replaces the saved chat list with the one just loaded from the server. */
+    suspend fun cacheConversations(ownerId: String, conversations: List<ConversationSummary>) {
+        withContext(Dispatchers.IO) {
+            val db = database.get()
+            db.withTransaction {
+                val dao = db.messageDao()
+                dao.deleteCachedConversations(ownerId)
+                dao.insertCachedConversations(conversations.mapIndexed { i, c -> c.toCached(ownerId, i) })
+            }
+        }
+    }
 
     suspend fun savePending(pending: PendingLocal) {
         withContext(Dispatchers.IO) { dao().insertPending(pending) }

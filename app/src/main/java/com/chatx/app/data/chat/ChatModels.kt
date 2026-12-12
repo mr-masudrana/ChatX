@@ -47,6 +47,13 @@ data class NewReaction(
     val emoji: String
 )
 
+/** One row of user_blocks (only your own blocks are readable). */
+@Serializable
+data class BlockRow(
+    val blocker: String,
+    val blocked: String
+)
+
 /** Reactions offered in the message menu. */
 val QUICK_REACTIONS = listOf("👍", "❤️", "😂", "😮", "😢", "🙏")
 
@@ -58,7 +65,10 @@ data class ConversationSummary(
     @SerialName("other_display_name") val otherDisplayName: String = "",
     @SerialName("other_username") val otherUsername: String? = null,
     @SerialName("last_body") val lastBody: String? = null,
-    @SerialName("last_at") val lastAt: String? = null
+    @SerialName("last_at") val lastAt: String? = null,
+    @SerialName("last_has_attachment") val lastHasAttachment: Boolean = false,
+    @SerialName("last_deleted") val lastDeleted: Boolean = false,
+    @SerialName("unread_count") val unreadCount: Int = 0
 )
 
 val ConversationSummary.title: String

@@ -22,6 +22,11 @@ gradle.taskGraph.whenReady {
     }
 }
 
+// Room writes its schema here on every build; commit the files so migrations can be tested later.
+ksp {
+    arg("room.schemaLocation", "$projectDir/schemas")
+}
+
 android {
     namespace = "com.chatx.app"
     compileSdk = 35
@@ -30,8 +35,8 @@ android {
         applicationId = "com.chatx.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 20
-        versionName = "0.20.0"
+        versionCode = 22
+        versionName = "0.22.0"
 
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")

@@ -11,6 +11,7 @@ import io.github.jan.supabase.realtime.channel
 import io.github.jan.supabase.realtime.postgresChangeFlow
 import io.github.jan.supabase.realtime.realtime
 import io.github.jan.supabase.storage.storage
+import io.ktor.http.ContentType
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.emitAll
@@ -277,18 +278,91 @@ class ChatRepository @Inject constructor(
         val path = "$conversationId/${UUID.randomUUID()}"
         client.storage.from("attachments").upload(path, bytes) {
             upsert = false
+            contentType = ContentType.Image.JPEG
         }
-        return client.from("messages")
-            .insert(
-                NewMessage(
-                    conversationId = conversationId,
-                    senderId = currentUserId(),
-                    body = "",
-                    attachmentPath = path,
-                    attachmentMime = "image/jpeg"
-                )
-            ) { select() }
-            .decodeSingle<Message>()
+        return try {
+            client.from("messages")
+                .insert(
+                    NewMessage(
+                        conversationId = conversationId,
+                        senderId = currentUserId(),
+                        body = "",
+                        attachmentPath = path,
+                        attachmentMime = "image/jpeg"
+                    )
+                ) { select() }
+                .decodeSingle<Message>()
+        } catch (e: Exception) {
+            removeFileQuietly(path) // the message was not created, so do not leave the file behind
+            throw e
+        }
+    }
+
+    /**
+     * Sends a copy of [message] (text or photo) to another chat, marked as forwarded.
+     * A photo is copied inside storage, so the new message owns its own file.
+     */
+    suspend fun forwardMessage(message: Message, targetConversationId: String): Message {
+        val source = message.attachmentPath
+        val newPath = if (source != null) {
+            "$targetConversationId/${UUID.randomUUID()}".also { target ->
+                client.storage.from("attachments").copy(source, target)
+            }
+        } else {
+            null
+        }
+        return try {
+            client.from("messages")
+                .insert(
+                    NewMessage(
+                        conversationId = targetConversationId,
+                        senderId = currentUserId(),
+                        body = message.body,
+                        isForwarded = true,
+                        attachmentPath = newPath,
+                        attachmentMime = if (newPath != null) message.attachmentMime else null
+                    )
+                ) { select() }
+                .decodeSingle<Message>()
+        } catch (e: Exception) {
+            if (newPath != null) removeFileQuietly(newPath)
+            throw e
+        }
+    }
+
+    private suspend fun removeFileQuietly(path: String) {
+        withContext(NonCancellable) {
+            try {
+                client.storage.from("attachments").delete(path)
+            } catch (e: Exception) {
+                // Best effort only.
+            }
+        }
+    }
+
+    /** True if you have blocked this user. */
+    suspend fun isBlocked(userId: String): Boolean =
+        client.from("user_blocks")
+            .select { filter { eq("blocked", userId) } }
+            .decodeList<BlockRow>()
+            .isNotEmpty()
+
+    suspend fun blockUser(userId: String) {
+        client.postgrest.rpc("block_user", buildJsonObject { put("target", userId) })
+    }
+
+    suspend fun unblockUser(userId: String) {
+        client.postgrest.rpc("unblock_user", buildJsonObject { put("target", userId) })
+    }
+
+    suspend fun reportUser(userId: String, reason: String) {
+        client.postgrest.rpc(
+            "report_user",
+            buildJsonObject {
+                put("target", userId)
+                put("reason", reason)
+            }
+        )
     }
 
     /** A temporary link for showing an attachment. Valid for one hour. */
@@ -376,12 +450,16 @@ class ChatRepository @Inject constructor(
     }
 
     /**
-     * Emits a signal whenever any message visible to the user is inserted.
+     * Emits a signal whenever any message visible to the user is inserted or changed.
      * The chat list uses it to refresh. RLS means only the user's own conversations trigger it.
      */
     fun observeMessageActivity(): Flow<Unit> = flow {
         val channel = client.realtime.channel("chat-list-${UUID.randomUUID()}")
         val inserts = channel.postgresChangeFlow<PostgresAction.Insert>(schema = "public") {
+            table = "messages"
+        }
+        // Edits and deletes change the preview line too.
+        val updates = channel.postgresChangeFlow<PostgresAction.Update>(schema = "public") {
             table = "messages"
         }
         try {
@@ -391,7 +469,7 @@ class ChatRepository @Inject constructor(
             } ?: false
             if (!subscribed) throw IllegalStateException("Live updates unavailable")
 
-            emitAll(inserts.map { })
+            emitAll(merge(inserts.map { }, updates.map { }))
         } finally {
             withContext(NonCancellable) {
                 client.realtime.removeChannel(channel)

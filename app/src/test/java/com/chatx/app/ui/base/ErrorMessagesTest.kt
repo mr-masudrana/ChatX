@@ -28,6 +28,12 @@ class ErrorMessagesTest {
     }
 
     @Test
+    fun blockAndSpeedLimitErrors() {
+        assertEquals("You can't send messages in this chat.", Exception("Messaging is blocked").toUserMessage(fallback))
+        assertEquals("You are sending too fast. Please wait a moment.", Exception("Sending too fast").toUserMessage(fallback))
+    }
+
+    @Test
     fun unknownErrorsNeverLeakRawMessage() {
         val result = Exception("Failing row contains (secret message body)").toUserMessage(fallback)
         assertEquals(fallback, result)

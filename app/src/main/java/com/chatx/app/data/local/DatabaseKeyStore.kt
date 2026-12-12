@@ -2,7 +2,7 @@ package com.chatx.app.data.local
 
 import android.content.Context
 import android.util.Base64
-import com.chatx.app.data.security.SecurePrefs
+import com.chatx.app.data.security.SecureStore
 import java.security.SecureRandom
 
 /** Result of looking up the passphrase for the encrypted database. */
@@ -15,7 +15,7 @@ sealed interface DatabaseKey {
 }
 
 /**
- * Keeps a random 256-bit database passphrase in Keystore-backed encrypted preferences.
+ * Keeps a random 256-bit database passphrase, encrypted with a key held in the Android Keystore.
  * The passphrase never leaves the device and is never derived from user input.
  */
 object DatabaseKeyStore {
@@ -24,9 +24,11 @@ object DatabaseKeyStore {
     private const val KEY_SIZE_BYTES = 32
 
     fun load(context: Context): DatabaseKey {
-        val prefs = SecurePrefs.open(context, FILE_NAME) ?: return DatabaseKey.Unavailable
+        val store = SecureStore.open(context, FILE_NAME) ?: return DatabaseKey.Unavailable
 
-        prefs.getString(KEY_PASSPHRASE, null)?.let { stored ->
+        // Also finds a passphrase saved by older app versions and moves it over, so the existing
+        // database stays readable after the update.
+        store.getString(KEY_PASSPHRASE)?.let { stored ->
             val bytes = try {
                 Base64.decode(stored, Base64.NO_WRAP)
             } catch (e: IllegalArgumentException) {
@@ -38,9 +40,7 @@ object DatabaseKeyStore {
         }
 
         val fresh = ByteArray(KEY_SIZE_BYTES).also { SecureRandom().nextBytes(it) }
-        val saved = prefs.edit()
-            .putString(KEY_PASSPHRASE, Base64.encodeToString(fresh, Base64.NO_WRAP))
-            .commit()
+        val saved = store.putString(KEY_PASSPHRASE, Base64.encodeToString(fresh, Base64.NO_WRAP))
         // If the key could not be persisted, a database created with it would be unreadable next launch.
         return if (saved) DatabaseKey.Available(fresh, isNew = true) else DatabaseKey.Unavailable
     }

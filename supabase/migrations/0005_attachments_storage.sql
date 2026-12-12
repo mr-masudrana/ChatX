@@ -1,5 +1,6 @@
--- ChatX: private storage bucket for ENCRYPTED attachments (images, video, audio, voice, files).
--- Files are encrypted on the device before upload; the server only ever sees opaque bytes.
+-- ChatX: private storage bucket for attachments (images, video, audio, voice, files).
+-- NOTE: files are stored as PLAIN images for now. Encryption on the device comes with the E2EE
+-- phase (see the README). Until then, do not describe attachments as end-to-end encrypted.
 -- Run ONCE in Supabase Dashboard > SQL Editor, after 0004. Safe to re-run.
 --
 -- Object path convention:  <conversation_id>/<random-uuid>   (no extension, no original filename)

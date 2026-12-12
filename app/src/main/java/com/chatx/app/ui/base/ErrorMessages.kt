@@ -29,6 +29,9 @@ fun Throwable.toUserMessage(fallback: String): String {
             "That code is invalid or has expired."
         "otp" in text && "invalid" in text -> "That code is invalid or has expired."
 
+        "messaging is blocked" in text -> "You can't send messages in this chat."
+        "sending too fast" in text -> "You are sending too fast. Please wait a moment."
+
         "rate limit" in text || "too many" in text -> "Too many attempts. Please wait a moment and try again."
         "sending" in text && "email" in text -> "We couldn't send the email. Please try again later."
 

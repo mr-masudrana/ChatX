@@ -1,6 +1,7 @@
 package com.chatx.app.navigation
 
 import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Icon
 import androidx.compose.material3.NavigationBar
@@ -37,7 +38,7 @@ fun ChatXNavHost() {
     Scaffold(
         bottomBar = {
             if (showBottomBar) NavigationBar {
-                BottomNavItem.entries.forEach { item ->
+                BottomNavItem.entries.filter { it.ready }.forEach { item ->
                     val selected = currentDestination?.hierarchy?.any {
                         it.route == item.route
                     } == true
@@ -63,7 +64,7 @@ fun ChatXNavHost() {
         NavHost(
             navController = navController,
             startDestination = BottomNavItem.Chats.route,
-            modifier = Modifier.padding(innerPadding)
+            modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding)
         ) {
             composable(BottomNavItem.Chats.route) {
                 ChatsScreen(

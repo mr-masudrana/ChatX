@@ -43,6 +43,15 @@ interface LocalMessageDao {
     @Query("SELECT syncedUpTo FROM sync_state WHERE ownerId = :ownerId AND conversationId = :conversationId")
     suspend fun syncedUpTo(ownerId: String, conversationId: String): String?
 
+    @Query("SELECT * FROM cached_conversations WHERE ownerId = :ownerId ORDER BY position ASC")
+    suspend fun cachedConversations(ownerId: String): List<CachedConversation>
+
+    @Query("DELETE FROM cached_conversations WHERE ownerId = :ownerId")
+    suspend fun deleteCachedConversations(ownerId: String)
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun insertCachedConversations(rows: List<CachedConversation>)
+
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun insertPending(pending: PendingLocal)
 

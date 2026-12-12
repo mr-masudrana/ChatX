@@ -2,6 +2,7 @@ package com.chatx.app.data.local
 
 import androidx.room.Entity
 import androidx.room.Index
+import com.chatx.app.data.chat.ConversationSummary
 import com.chatx.app.data.chat.Message
 
 /**
@@ -53,6 +54,48 @@ data class PendingLocal(
     val body: String,
     val replyToId: String?,
     val queuedAt: Long
+)
+
+/** One row of the chat list as last seen from the server, so the list also opens offline. */
+@Entity(tableName = "cached_conversations", primaryKeys = ["ownerId", "conversationId"])
+data class CachedConversation(
+    val ownerId: String,
+    val conversationId: String,
+    val otherUserId: String,
+    val otherDisplayName: String,
+    val otherUsername: String?,
+    val lastBody: String?,
+    val lastAt: String?,
+    val lastHasAttachment: Boolean,
+    val lastDeleted: Boolean,
+    val unreadCount: Int,
+    val position: Int
+)
+
+fun ConversationSummary.toCached(ownerId: String, position: Int) = CachedConversation(
+    ownerId = ownerId,
+    conversationId = conversationId,
+    otherUserId = otherUserId,
+    otherDisplayName = otherDisplayName,
+    otherUsername = otherUsername,
+    lastBody = lastBody,
+    lastAt = lastAt,
+    lastHasAttachment = lastHasAttachment,
+    lastDeleted = lastDeleted,
+    unreadCount = unreadCount,
+    position = position
+)
+
+fun CachedConversation.toSummary() = ConversationSummary(
+    conversationId = conversationId,
+    otherUserId = otherUserId,
+    otherDisplayName = otherDisplayName,
+    otherUsername = otherUsername,
+    lastBody = lastBody,
+    lastAt = lastAt,
+    lastHasAttachment = lastHasAttachment,
+    lastDeleted = lastDeleted,
+    unreadCount = unreadCount
 )
 
 fun Message.toLocal(ownerId: String) = LocalMessage(

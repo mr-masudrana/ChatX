@@ -47,6 +47,25 @@ fun dateLabel(date: LocalDate, today: LocalDate): String = when {
     else -> date.format(DateTimeFormatter.ofPattern("d MMM yyyy", Locale.getDefault()))
 }
 
+/** Chat list time: the clock time for today, otherwise "Yesterday", a weekday or a date. */
+fun chatListTime(createdAt: String?, today: LocalDate = LocalDate.now(ZoneId.systemDefault())): String? {
+    val time = createdAt?.let { parseCreatedAt(it) } ?: return null
+    val date = time.toLocalDate()
+    return if (date == today) time.format(DateTimeFormatter.ofPattern("h:mm a", Locale.ENGLISH))
+    else dateLabel(date, today)
+}
+
+/**
+ * True if [createdAt] is the same moment as [cursor] or earlier. Compares real moments, not
+ * text, so it stays right however the server formats fractions of a second.
+ */
+fun isAtOrBefore(createdAt: String, cursor: String?): Boolean {
+    if (cursor == null) return false
+    val a = parseCreatedAt(createdAt)?.toInstant() ?: return false
+    val b = parseCreatedAt(cursor)?.toInstant() ?: return false
+    return !a.isAfter(b)
+}
+
 /** Inserts a date header whenever the day changes between two messages. */
 fun buildChatRows(messages: List<Message>): List<ChatRow> {
     val zone = ZoneId.systemDefault()
