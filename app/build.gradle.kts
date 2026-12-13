@@ -35,8 +35,8 @@ android {
         applicationId = "com.chatx.app"
         minSdk = 24
         targetSdk = 35
-        versionCode = 48
-        versionName = "0.43.2"
+        versionCode = 49
+        versionName = "0.44.0"
 
         buildConfigField("String", "SUPABASE_URL", "\"$supabaseUrl\"")
         buildConfigField("String", "SUPABASE_ANON_KEY", "\"$supabaseAnonKey\"")

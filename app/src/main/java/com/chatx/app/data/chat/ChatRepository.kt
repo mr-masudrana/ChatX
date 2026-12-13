@@ -38,6 +38,10 @@ import com.chatx.app.data.local.LocalMessageStore
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import android.util.Base64
+import com.chatx.app.data.crypto.MediaCrypto
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 
 const val MESSAGE_PAGE_SIZE = 50
 private const val SUBSCRIBE_TIMEOUT_MS = 8_000L
@@ -51,6 +55,9 @@ private val realtimeJson = Json { ignoreUnknownKeys = true }
  * Conversation and message operations. Access rules are enforced by RLS on the server.
  */
 @Singleton
+/** Type the server sees for an encrypted file. The real type is inside the encrypted text. */
+private const val SEALED_MIME = "application/octet-stream"
+
 class ChatRepository @Inject constructor(
     private val client: SupabaseClient,
     private val codec: E2eeMessageCodec,
@@ -291,6 +298,22 @@ class ChatRepository @Inject constructor(
             size > DECRYPT_CACHE_SIZE
     }
 
+    private fun photoEnvelope(keyB64: String): String =
+        buildJsonObject { put("k", keyB64); put("m", "image/jpeg") }.toString()
+
+    /** Applies decrypted text: for a sealed photo the text is its key envelope, not a caption. */
+    private fun withPlain(message: Message, plain: String, knownKey: String?): Message {
+        if (message.attachmentPath == null) return message.copy(body = plain)
+        val key = knownKey ?: runCatching {
+            Json.parseToJsonElement(plain).jsonObject["k"]?.jsonPrimitive?.content
+        }.getOrNull()
+        return if (key != null) {
+            message.copy(body = "", attachmentKey = key, attachmentMime = "image/jpeg")
+        } else {
+            message.copy(body = plain)
+        }
+    }
+
     private fun cacheKey(message: Message): String =
         "${message.id}|${message.editedAt?.let { runCatching { java.time.OffsetDateTime.parse(it).toInstant().toString() }.getOrDefault(it) }}"
 
@@ -312,24 +335,24 @@ class ChatRepository @Inject constructor(
                 val local = known[message.id]
                 val localPlain = local?.takeIf { !codec.isEncrypted(it.body) }
                 if (message.senderId == me) {
-                    return@map if (localPlain != null) message.copy(body = localPlain.body) else message
+                    return@map if (localPlain != null) withPlain(message, localPlain.body, localPlain.attachmentKey) else message
                 }
                 if (localPlain != null && sameInstant(localPlain.editedAt, message.editedAt)) {
-                    return@map message.copy(body = localPlain.body)
+                    return@map withPlain(message, localPlain.body, localPlain.attachmentKey)
                 }
                 val key = cacheKey(message)
                 val cached = synchronized(decryptedCache) { decryptedCache[key] }
-                if (cached != null) return@map message.copy(body = cached)
+                if (cached != null) return@map withPlain(message, cached, null)
                 // The plaintext is saved in the same database transaction as the key update, so a
                 // crash in between cannot lose the message (it is decrypted again next time).
                 val plain = codec.decryptAndStore(me, message.senderId, message.body) { text ->
-                    store.saveBlocking(me, message.copy(body = text))
+                    store.saveBlocking(me, withPlain(message, text, null))
                 }
                 if (plain == null) {
-                    return@map if (localPlain != null) message.copy(body = localPlain.body) else message
+                    return@map if (localPlain != null) withPlain(message, localPlain.body, localPlain.attachmentKey) else message
                 }
                 synchronized(decryptedCache) { decryptedCache[key] = plain }
-                message.copy(body = plain)
+                withPlain(message, plain, null)
             }
         }
     }
@@ -427,29 +450,44 @@ class ChatRepository @Inject constructor(
         }
     }
 
-    /** Uploads an image to the attachments bucket and posts a message that points to it. */
+    /**
+     * Sends a photo encrypted on this device. The bucket holds only sealed bytes; the photo key
+     * travels inside the end-to-end encrypted message text.
+     */
     suspend fun sendImage(conversationId: String, bytes: ByteArray): Message {
+        val me = currentUserId()
+        val key = MediaCrypto.newKey()
+        val keyB64 = Base64.encodeToString(key, Base64.NO_WRAP)
+        val sealed = MediaCrypto.seal(key, bytes)
+        val payload = encryptFor(conversationId, photoEnvelope(keyB64))
         val path = "$conversationId/${UUID.randomUUID()}"
-        client.storage.from("attachments").upload(path, bytes) {
+        client.storage.from("attachments").upload(path, sealed) {
             upsert = false
-            contentType = ContentType.Image.JPEG
+            contentType = ContentType.Application.OctetStream
         }
         return try {
-            client.from("messages")
+            val stored = client.from("messages")
                 .insert(
                     NewMessage(
                         conversationId = conversationId,
-                        senderId = currentUserId(),
-                        body = "",
+                        senderId = me,
+                        body = payload,
                         attachmentPath = path,
-                        attachmentMime = "image/jpeg"
+                        attachmentMime = SEALED_MIME
                     )
                 ) { select() }
                 .decodeSingle<Message>()
+            stored.copy(body = "", attachmentKey = keyB64, attachmentMime = "image/jpeg")
         } catch (e: Exception) {
             removeFileQuietly(path) // the message was not created, so do not leave the file behind
             throw e
         }
+    }
+
+    /** Downloads a sealed photo and opens it. Nothing is written to storage. */
+    suspend fun downloadSealedPhoto(path: String, keyB64: String): ByteArray {
+        val sealed = client.storage.from("attachments").download(path)
+        return MediaCrypto.open(Base64.decode(keyB64, Base64.NO_WRAP), sealed)
     }
 
     /**
@@ -458,7 +496,12 @@ class ChatRepository @Inject constructor(
      */
     suspend fun forwardMessage(message: Message, targetConversationId: String): Message {
         val source = message.attachmentPath
-        val forwardPayload = if (message.body.isEmpty()) message.body else encryptFor(targetConversationId, message.body)
+        val sealedPhoto = message.attachmentKey != null
+        val forwardPayload = when {
+            sealedPhoto -> encryptFor(targetConversationId, photoEnvelope(message.attachmentKey!!))
+            message.body.isEmpty() -> message.body
+            else -> encryptFor(targetConversationId, message.body)
+        }
         val newPath = if (source != null) {
             "$targetConversationId/${UUID.randomUUID()}".also { target ->
                 client.storage.from("attachments").copy(source, target)
@@ -475,7 +518,7 @@ class ChatRepository @Inject constructor(
                         body = forwardPayload,
                         isForwarded = true,
                         attachmentPath = newPath,
-                        attachmentMime = if (newPath != null) message.attachmentMime else null,
+                        attachmentMime = if (newPath != null) (if (sealedPhoto) SEALED_MIME else message.attachmentMime) else null,
                         attachmentName = if (newPath != null) message.attachmentName else null
                     )
                 ) { select() }
@@ -484,7 +527,7 @@ class ChatRepository @Inject constructor(
             if (newPath != null) removeFileQuietly(newPath)
             throw e
         }
-        return stored.copy(body = message.body)
+        return stored.copy(body = message.body, attachmentKey = message.attachmentKey)
     }
 
     private suspend fun removeFileQuietly(path: String) {

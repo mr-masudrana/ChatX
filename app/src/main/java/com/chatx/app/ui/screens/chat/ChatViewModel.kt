@@ -196,6 +196,7 @@ class ChatViewModel @Inject constructor(
                 }.collect { (messages, hasMore) ->
                     acknowledgeIfNeeded(me, conversationId, messages)
                     ensureImageUrls(messages)
+                    ensureSealedPhotos(messages)
                     setState {
                         it.copy(
                             messages = messages,
@@ -381,6 +382,7 @@ class ChatViewModel @Inject constructor(
         if (isVisible) viewModelScope.launch { refreshPresence() }
         val conversationId = uiState.value.conversationId ?: return
         if (isVisible) ensureImageUrls(uiState.value.messages)
+        if (isVisible) ensureSealedPhotos(uiState.value.messages)
         if (isVisible && initialSyncDone) {
             // Coming back to the chat: pick up anything missed while it was in the background.
             uiState.value.currentUserId?.let { me ->
@@ -728,9 +730,35 @@ class ChatViewModel @Inject constructor(
     private val urlLastRetry = mutableMapOf<String, Long>()
 
     /** Makes sure every photo in [messages] has a link that is still valid for a while. */
+    private val sealedRequested = mutableSetOf<String>()
+
+    /** Downloads and opens photos sent end to end; the plaintext image lives in the app cache only. */
+    private fun ensureSealedPhotos(messages: List<Message>) {
+        val known = uiState.value.imageUrls
+        messages.forEach { message ->
+            val path = message.attachmentPath ?: return@forEach
+            val key = message.attachmentKey ?: return@forEach
+            if (known.containsKey(path) || !sealedRequested.add(path)) return@forEach
+            viewModelScope.launch {
+                try {
+                    val bytes = repository.downloadSealedPhoto(path, key)
+                    val file = media.cachePhoto(path, bytes)
+                    setState { state -> state.copy(imageUrls = state.imageUrls + (path to file)) }
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    // Retried the next time the chat is shown
+                } finally {
+                    sealedRequested.remove(path)
+                }
+            }
+        }
+    }
+
     private fun ensureImageUrls(messages: List<Message>) {
         val now = System.currentTimeMillis()
-        messages.mapNotNull { it.attachmentPath }
+        messages.filter { it.attachmentKey == null }
+            .mapNotNull { it.attachmentPath }
             .distinct()
             .filter { (urlExpiresAt[it] ?: 0L) - SIGNED_URL_RENEW_MARGIN_MILLIS < now }
             .forEach { signImageUrl(it) }

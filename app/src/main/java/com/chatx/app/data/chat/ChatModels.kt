@@ -18,7 +18,9 @@ data class Message(
     @SerialName("is_forwarded") val isForwarded: Boolean = false,
     @SerialName("attachment_path") val attachmentPath: String? = null,
     @SerialName("attachment_mime") val attachmentMime: String? = null,
-    @SerialName("attachment_name") val attachmentName: String? = null
+    @SerialName("attachment_name") val attachmentName: String? = null,
+    /** Photo key after decryption. Not a server column. */
+    val attachmentKey: String? = null
 )
 
 @Serializable

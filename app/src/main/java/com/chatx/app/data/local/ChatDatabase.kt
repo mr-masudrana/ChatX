@@ -16,7 +16,7 @@ import androidx.sqlite.db.SupportSQLiteDatabase
         LocalMessage::class, SyncState::class, PendingLocal::class, CachedConversation::class,
         SignalSessionRow::class, SignalPreKeyRow::class, SignalIdentityRow::class
     ],
-    version = 9,
+    version = 10,
     exportSchema = true
 )
 abstract class ChatDatabase : RoomDatabase() {
@@ -110,6 +110,13 @@ abstract class ChatDatabase : RoomDatabase() {
                         "ownerId TEXT NOT NULL, address TEXT NOT NULL, identityKey TEXT NOT NULL, " +
                         "changed INTEGER NOT NULL, PRIMARY KEY(ownerId, address))"
                 )
+            }
+        }
+    
+        /** Stores the key of an encrypted photo on this device. Existing history is kept. */
+        val MIGRATION_9_10 = object : Migration(9, 10) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE messages ADD COLUMN attachmentKey TEXT")
             }
         }
     }

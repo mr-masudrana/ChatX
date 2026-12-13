@@ -28,7 +28,8 @@ data class LocalMessage(
     val isForwarded: Boolean = false,
     val attachmentPath: String? = null,
     val attachmentMime: String? = null,
-    val attachmentName: String? = null
+    val attachmentName: String? = null,
+    val attachmentKey: String? = null
 )
 
 /**
@@ -113,7 +114,8 @@ fun Message.toLocal(ownerId: String) = LocalMessage(
     isForwarded = isForwarded,
     attachmentPath = attachmentPath,
     attachmentMime = attachmentMime,
-    attachmentName = attachmentName
+    attachmentName = attachmentName,
+    attachmentKey = attachmentKey
 )
 
 fun LocalMessage.toMessage() = Message(
@@ -129,5 +131,6 @@ fun LocalMessage.toMessage() = Message(
     isForwarded = isForwarded,
     attachmentPath = attachmentPath,
     attachmentMime = attachmentMime,
-    attachmentName = attachmentName
+    attachmentName = attachmentName,
+    attachmentKey = attachmentKey
 )

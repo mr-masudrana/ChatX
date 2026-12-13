@@ -17,6 +17,8 @@ import kotlin.math.min
 import android.provider.OpenableColumns
 import com.chatx.app.data.chat.ALLOWED_FILE_TYPES
 import com.chatx.app.data.chat.MAX_FILE_BYTES
+import java.io.File
+import java.security.MessageDigest
 
 /**
  * Reads a picked image and shrinks it before upload, so chat stays fast on slow networks.
@@ -101,6 +103,15 @@ class MediaProcessor @Inject constructor(
         require(bytes.size <= MAX_FILE_BYTES) { "The file is larger than 50 MB." }
         return FilePayload(bytes = bytes, mime = mime, name = name)
     }
+    /** Writes a decrypted photo to the app cache and returns its path. Named by a hash of the storage path. */
+    fun cachePhoto(storagePath: String, bytes: ByteArray): String {
+        val dir = File(context.cacheDir, "photos").apply { mkdirs() }
+        val name = MessageDigest.getInstance("SHA-256")
+            .digest(storagePath.toByteArray())
+            .joinToString("") { "%02x".format(it) }
+        return File(dir, "$name.jpg").apply { writeBytes(bytes) }.absolutePath
+    }
+
 }
 
 class FilePayload(val bytes: ByteArray, val mime: String, val name: String)

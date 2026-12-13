@@ -144,6 +144,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.core.content.ContextCompat
 import com.chatx.app.data.chat.ALLOWED_FILE_TYPES
 import com.chatx.app.data.crypto.E2EE_PREFIX
+import java.io.File
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1249,7 +1250,7 @@ private fun ImageAttachment(url: String?, cacheKey: String?, onError: () -> Unit
             // is downloaded once. A failed load (expired link) asks for a fresh link.
             val request = remember(url, cacheKey) {
                 ImageRequest.Builder(context)
-                    .data(url)
+                    .data(if (url.startsWith("/")) File(url) else url)
                     .crossfade(300)
                     .apply {
                         if (cacheKey != null) {
