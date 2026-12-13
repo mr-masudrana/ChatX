@@ -486,7 +486,7 @@ class ChatRepository @Inject constructor(
 
     /** Downloads a sealed photo and opens it. Nothing is written to storage. */
     suspend fun downloadSealedPhoto(path: String, keyB64: String): ByteArray {
-        val sealed = client.storage.from("attachments").download(path)
+        val sealed = client.storage.from("attachments").downloadAuthenticated(path)
         return MediaCrypto.open(Base64.decode(keyB64, Base64.NO_WRAP), sealed)
     }
 
