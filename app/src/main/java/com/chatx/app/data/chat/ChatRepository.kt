@@ -376,9 +376,17 @@ class ChatRepository @Inject constructor(
 
     /** The chat-list preview: the device's copy of the newest message, or a lock if unknown here. */
     private suspend fun resolvePreview(me: String, summary: ConversationSummary): ConversationSummary {
-        val body = summary.lastBody ?: return summary
-        if (!codec.isEncrypted(body)) return summary
         val local = store.latestLocal(me, summary.conversationId)
+        // The server keeps no text once a message is delivered. The device copy is the preview then.
+        val body = summary.lastBody
+        if (body == null) {
+            return if (local != null && local.createdAt == summary.lastAt) {
+                summary.copy(lastBody = local.body)
+            } else {
+                summary
+            }
+        }
+        if (!codec.isEncrypted(body)) return summary
         val text = if (local != null && local.createdAt == summary.lastAt && !codec.isEncrypted(local.body)) {
             local.body
         } else {
