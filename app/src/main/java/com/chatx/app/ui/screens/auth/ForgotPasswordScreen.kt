@@ -41,7 +41,6 @@ fun ForgotPasswordScreen(
             label = "Email",
             keyboardType = KeyboardType.Email
         )
-        Spacer(modifier = Modifier.height(24.dp))
         AuthButton(
             text = "Send code",
             onClick = {

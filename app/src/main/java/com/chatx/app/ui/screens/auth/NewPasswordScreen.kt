@@ -40,14 +40,12 @@ fun NewPasswordScreen(
             label = "New password (at least $MIN_PASSWORD_LENGTH characters)",
             isPassword = true
         )
-        Spacer(modifier = Modifier.height(12.dp))
         AuthTextField(
             value = confirm,
             onValueChange = { confirm = it },
             label = "Confirm new password",
             isPassword = true
         )
-        Spacer(modifier = Modifier.height(24.dp))
         AuthButton(
             text = "Save password",
             onClick = {

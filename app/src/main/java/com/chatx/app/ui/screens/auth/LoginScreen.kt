@@ -39,14 +39,12 @@ fun LoginScreen(
             label = "Email",
             keyboardType = KeyboardType.Email
         )
-        Spacer(modifier = Modifier.height(12.dp))
         AuthTextField(
             value = password,
             onValueChange = { password = it },
             label = "Password",
             isPassword = true
         )
-        Spacer(modifier = Modifier.height(24.dp))
         AuthButton(
             text = "Log in",
             onClick = { viewModel.login(email.trim(), password) },

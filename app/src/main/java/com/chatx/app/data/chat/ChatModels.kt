@@ -1,5 +1,6 @@
 package com.chatx.app.data.chat
 
+import com.chatx.app.data.crypto.E2EE_PREFIX
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 
@@ -109,3 +110,10 @@ fun extensionFor(mime: String): String = when (mime) {
     "text/plain" -> "txt"
     else -> "bin"
 }
+
+/**
+ * True for an encrypted message this device could not decrypt (the body is still the encrypted
+ * text). Like a deleted message, nothing can be done with it: no reply, forward, copy, pin or reaction.
+ */
+val Message.isUndecryptable: Boolean
+    get() = deletedAt == null && body.startsWith(E2EE_PREFIX)

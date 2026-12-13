@@ -1,5 +1,9 @@
 package com.chatx.app.ui.screens.profile
 
+import androidx.compose.foundation.layout.padding
+import androidx.compose.material.icons.filled.CheckCircle
+import androidx.compose.material.icons.filled.ErrorOutline
+import com.chatx.app.ui.components.NoticeBanner
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -56,14 +60,6 @@ fun ProfileEditor(viewModel: ProfileViewModel = hiltViewModel()) {
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Top
     ) {
-        Text(
-            text = "Your profile",
-            style = MaterialTheme.typography.titleLarge,
-            color = MaterialTheme.colorScheme.onSurface,
-            textAlign = TextAlign.Center
-        )
-        Spacer(modifier = Modifier.height(16.dp))
-
         if (state.isLoading) {
             CircularProgressIndicator()
         } else {
@@ -127,24 +123,18 @@ fun ProfileEditor(viewModel: ProfileViewModel = hiltViewModel()) {
                 onClick = viewModel::save,
                 isLoading = state.isSaving
             )
-            state.errorMessage?.let {
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.error,
-                    textAlign = TextAlign.Center
-                )
-            }
-            state.infoMessage?.let {
-                Spacer(modifier = Modifier.height(12.dp))
-                Text(
-                    text = it,
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = MaterialTheme.colorScheme.primary,
-                    textAlign = TextAlign.Center
-                )
-            }
+            NoticeBanner(
+                text = state.errorMessage,
+                icon = Icons.Filled.ErrorOutline,
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.padding(top = 12.dp)
+            )
+            NoticeBanner(
+                text = state.infoMessage,
+                icon = Icons.Filled.CheckCircle,
+                color = MaterialTheme.colorScheme.primary,
+                modifier = Modifier.padding(top = 12.dp)
+            )
         }
     }
 }

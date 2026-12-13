@@ -9,6 +9,10 @@
     </style>
 
     <!-- Theme used after the splash screen. Compose theme is applied on top of this. -->
-    <style name="Theme.ChatX" parent="android:Theme.Material.Light.NoActionBar" />
+    <style name="Theme.ChatX" parent="android:Theme.Material.NoActionBar">
+        <!-- Light or dark follows the phone, and no white flash appears in dark mode -->
+        <item name="android:windowBackground">@color/window_background</item>
+        <item name="android:colorBackground">@color/window_background</item>
+    </style>
 
 </resources>

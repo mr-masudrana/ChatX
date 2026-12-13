@@ -48,21 +48,18 @@ fun SignUpScreen(
             label = "Full name",
             leadingIcon = Icons.Filled.Person
         )
-        Spacer(modifier = Modifier.height(12.dp))
         AuthTextField(
             value = email,
             onValueChange = { email = it },
             label = "Email",
             keyboardType = KeyboardType.Email
         )
-        Spacer(modifier = Modifier.height(12.dp))
         AuthTextField(
             value = password,
             onValueChange = { password = it },
             label = "Password (at least $MIN_PASSWORD_LENGTH characters)",
             isPassword = true
         )
-        Spacer(modifier = Modifier.height(24.dp))
         AuthButton(
             text = "Create account",
             onClick = {

@@ -1,5 +1,6 @@
 package com.chatx.app.ui.screens.chat
 
+import com.chatx.app.data.chat.isUndecryptable
 import android.util.Log
 import androidx.lifecycle.SavedStateHandle
 import androidx.lifecycle.viewModelScope
@@ -368,7 +369,10 @@ class ChatViewModel @Inject constructor(
         }
     }
 
-    fun setReplyTo(message: Message?) = setState { it.copy(replyTo = message) }
+    fun setReplyTo(message: Message?) {
+        if (message?.isUndecryptable == true) return
+        setState { it.copy(replyTo = message) }
+    }
 
     /** Called by the screen when it is shown (true) or hidden (false). */
     fun setVisible(isVisible: Boolean) {
@@ -483,7 +487,9 @@ class ChatViewModel @Inject constructor(
     /** Sends a copy of the message to another chat, marked as forwarded. */
     /** Forwards a text or photo message to another chat and says so when it is done. */
     fun forward(message: Message, targetConversationId: String) {
-        if (message.deletedAt != null || (message.body.isBlank() && message.attachmentPath == null)) return
+        if (message.deletedAt != null || message.isUndecryptable ||
+            (message.body.isBlank() && message.attachmentPath == null)
+        ) return
         viewModelScope.launch {
             try {
                 repository.forwardMessage(message, targetConversationId)
@@ -568,6 +574,7 @@ class ChatViewModel @Inject constructor(
 
     /** Pins the message if it is not pinned, otherwise unpins it. The change is saved locally. */
     fun togglePin(message: Message) {
+        if (message.isUndecryptable) return
         val me = uiState.value.currentUserId ?: return
         val pin = message.pinnedAt == null
         viewModelScope.launch {

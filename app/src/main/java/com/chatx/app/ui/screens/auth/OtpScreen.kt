@@ -47,7 +47,6 @@ fun OtpScreen(
             keyboardType = KeyboardType.Number,
             leadingIcon = Icons.Filled.Pin
         )
-        Spacer(modifier = Modifier.height(24.dp))
         AuthButton(
             text = "Verify",
             onClick = {

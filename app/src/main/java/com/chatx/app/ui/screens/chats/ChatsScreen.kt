@@ -1,5 +1,14 @@
 package com.chatx.app.ui.screens.chats
 
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ErrorOutline
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.TextField
+import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.ui.graphics.Color
+import com.chatx.app.ui.components.NoticeBanner
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -79,25 +88,28 @@ fun ChatsScreen(
     Column(
         modifier = modifier
             .fillMaxSize()
-            .padding(horizontal = 16.dp, vertical = 12.dp)
+            .padding(top = 8.dp)
     ) {
-        AuthTextField(
-            value = state.query,
-            onValueChange = viewModel::onQueryChange,
-            label = "Search by username",
-            leadingIcon = Icons.Filled.Search,
-            clearable = true
+        Text(
+            text = "Chats",
+            style = MaterialTheme.typography.headlineMedium,
+            color = MaterialTheme.colorScheme.onBackground,
+            modifier = Modifier.padding(horizontal = 20.dp)
         )
         Spacer(modifier = Modifier.height(12.dp))
+        SearchPill(
+            value = state.query,
+            onValueChange = viewModel::onQueryChange,
+            modifier = Modifier.padding(horizontal = 16.dp)
+        )
+        Spacer(modifier = Modifier.height(8.dp))
 
-        state.errorMessage?.let {
-            Text(
-                text = it,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.error
-            )
-            Spacer(modifier = Modifier.height(8.dp))
-        }
+        NoticeBanner(
+            text = state.errorMessage,
+            icon = Icons.Filled.ErrorOutline,
+            color = MaterialTheme.colorScheme.error,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+        )
 
         when {
             state.query.length >= MIN_SEARCH_LENGTH -> SearchSection(
@@ -131,7 +143,10 @@ fun ChatsScreen(
                 }
             }
 
-            else -> LazyColumn(modifier = Modifier.weight(1f)) {
+            else -> LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)
+            ) {
                 items(state.conversations, key = { it.conversationId }) { conversation ->
                     PersonRow(
                         modifier = Modifier.animateItem(),
@@ -178,7 +193,10 @@ private fun ColumnScope.SearchSection(
             }
         }
 
-        else -> LazyColumn(modifier = Modifier.weight(1f)) {
+        else -> LazyColumn(
+                modifier = Modifier.weight(1f),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 16.dp)
+            ) {
             items(results, key = { it.id }) { profile ->
                 val title = profile.displayName.ifBlank { "@${profile.username.orEmpty()}" }
                 PersonRow(
@@ -202,6 +220,39 @@ private fun ColumnScope.CenteredPanel(content: @Composable () -> Unit) {
     ) {
         content()
     }
+}
+
+/** A rounded search field without a border, in the style of modern messengers. */
+@Composable
+private fun SearchPill(value: String, onValueChange: (String) -> Unit, modifier: Modifier = Modifier) {
+    TextField(
+        value = value,
+        onValueChange = onValueChange,
+        modifier = modifier.fillMaxWidth(),
+        singleLine = true,
+        placeholder = { Text("Search by username") },
+        leadingIcon = { Icon(Icons.Filled.Search, contentDescription = null) },
+        trailingIcon = {
+            AnimatedVisibility(
+                visible = value.isNotEmpty(),
+                enter = fadeIn() + scaleIn(),
+                exit = fadeOut() + scaleOut()
+            ) {
+                IconButton(onClick = { onValueChange("") }) {
+                    Icon(Icons.Filled.Close, contentDescription = "Clear")
+                }
+            }
+        },
+        shape = CircleShape,
+        colors = TextFieldDefaults.colors(
+            focusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            unfocusedContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
+            focusedIndicatorColor = Color.Transparent,
+            unfocusedIndicatorColor = Color.Transparent,
+            disabledIndicatorColor = Color.Transparent,
+            errorIndicatorColor = Color.Transparent
+        )
+    )
 }
 
 /** What the second line of a chat shows: the last message, or a note for photos and deleted messages. */
@@ -230,15 +281,16 @@ private fun PersonRow(
     time: String? = null,
     unread: Int = 0
 ) {
+    Column(modifier = modifier.fillMaxWidth()) {
     Row(
-        modifier = modifier
+        modifier = Modifier
             .fillMaxWidth()
             .clickable(onClick = onClick)
-            .padding(vertical = 10.dp),
+            .padding(horizontal = 20.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp)
+        horizontalArrangement = Arrangement.spacedBy(14.dp)
     ) {
-        Avatar(name = title, imageUrl = null, cacheKey = null, size = 44.dp)
+        Avatar(name = title, imageUrl = null, cacheKey = null, size = 52.dp)
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = title,
@@ -272,7 +324,7 @@ private fun PersonRow(
                 if (time != null) {
                     Text(
                         text = time,
-                        style = MaterialTheme.typography.labelSmall,
+                        style = MaterialTheme.typography.labelMedium,
                         color = if (unread > 0) MaterialTheme.colorScheme.primary
                         else MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -288,9 +340,10 @@ private fun PersonRow(
                 ) {
                     Box(
                         modifier = Modifier
-                            .padding(top = 4.dp)
+                            .padding(top = 6.dp)
+                            .defaultMinSize(minWidth = 22.dp, minHeight = 22.dp)
                             .background(MaterialTheme.colorScheme.primary, CircleShape)
-                            .padding(horizontal = 7.dp, vertical = 2.dp),
+                            .padding(horizontal = 6.dp),
                         contentAlignment = Alignment.Center
                     ) {
                         Text(
@@ -302,5 +355,11 @@ private fun PersonRow(
                 }
             }
         }
+    }
+    HorizontalDivider(
+        modifier = Modifier.padding(start = 86.dp, end = 20.dp),
+        thickness = 0.5.dp,
+        color = MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.6f)
+    )
     }
 }

@@ -1,5 +1,7 @@
 package com.chatx.app.navigation
 
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.ui.unit.dp
 import androidx.compose.animation.AnimatedContentTransitionScope
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.animateFloatAsState
@@ -65,7 +67,10 @@ fun ChatXNavHost() {
                 enter = slideInVertically(tween(SCREEN_MILLIS)) { it } + fadeIn(tween(SCREEN_MILLIS)),
                 exit = slideOutVertically(tween(SCREEN_MILLIS)) { it } + fadeOut(tween(SCREEN_MILLIS))
             ) {
-            NavigationBar {
+            NavigationBar(
+                containerColor = MaterialTheme.colorScheme.surfaceContainer,
+                tonalElevation = 0.dp
+            ) {
                 BottomNavItem.entries.filter { it.ready }.forEach { item ->
                     val selected = currentDestination?.hierarchy?.any {
                         it.route == item.route
