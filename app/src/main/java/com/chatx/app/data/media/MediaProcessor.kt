@@ -103,13 +103,26 @@ class MediaProcessor @Inject constructor(
         require(bytes.size <= MAX_FILE_BYTES) { "The file is larger than 50 MB." }
         return FilePayload(bytes = bytes, mime = mime, name = name)
     }
+    /** File extension for a MIME type, so other apps can open the cached file. */
+    fun extensionFor(mime: String): String = when (mime) {
+        "image/jpeg" -> "jpg"
+        "video/mp4" -> "mp4"
+        "audio/mp4" -> "m4a"
+        "audio/mpeg" -> "mp3"
+        "application/pdf" -> "pdf"
+        "application/vnd.openxmlformats-officedocument.wordprocessingml.document" -> "docx"
+        "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" -> "xlsx"
+        "text/plain" -> "txt"
+        else -> "bin"
+    }
+
     /** Writes a decrypted photo to the app cache and returns its path. Named by a hash of the storage path. */
-    fun cachePhoto(storagePath: String, bytes: ByteArray): String {
+    fun cachePhoto(storagePath: String, bytes: ByteArray, extension: String = "jpg"): String {
         val dir = File(context.cacheDir, "photos").apply { mkdirs() }
         val name = MessageDigest.getInstance("SHA-256")
             .digest(storagePath.toByteArray())
             .joinToString("") { "%02x".format(it) }
-        return File(dir, "$name.jpg").apply { writeBytes(bytes) }.absolutePath
+        return File(dir, "$name.$extension").apply { writeBytes(bytes) }.absolutePath
     }
 
 }

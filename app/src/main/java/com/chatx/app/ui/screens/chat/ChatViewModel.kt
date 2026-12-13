@@ -742,7 +742,7 @@ class ChatViewModel @Inject constructor(
             viewModelScope.launch {
                 try {
                     val bytes = repository.downloadSealedPhoto(path, key)
-                    val file = media.cachePhoto(path, bytes)
+                    val file = media.cachePhoto(path, bytes, media.extensionFor(message.attachmentMime ?: "image/jpeg"))
                     setState { state -> state.copy(imageUrls = state.imageUrls + (path to file)) }
                 } catch (e: CancellationException) {
                     throw e

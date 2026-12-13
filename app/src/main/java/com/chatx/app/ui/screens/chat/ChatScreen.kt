@@ -145,6 +145,7 @@ import androidx.core.content.ContextCompat
 import com.chatx.app.data.chat.ALLOWED_FILE_TYPES
 import com.chatx.app.data.crypto.E2EE_PREFIX
 import java.io.File
+import androidx.core.content.FileProvider
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -1329,9 +1330,15 @@ private fun OpenCard(icon: ImageVector, title: String, subtitle: String, url: St
 }
 
 private fun openUrl(context: Context, url: String, mime: String) {
+    // Decrypted files live in the app cache and are shared through the file provider
+    val uri = if (url.startsWith("/")) {
+        FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", File(url))
+    } else {
+        Uri.parse(url)
+    }
     val intent = Intent(Intent.ACTION_VIEW)
-        .setDataAndType(Uri.parse(url), mime)
-        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+        .setDataAndType(uri, mime)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_GRANT_READ_URI_PERMISSION)
     try {
         context.startActivity(intent)
     } catch (e: ActivityNotFoundException) {
