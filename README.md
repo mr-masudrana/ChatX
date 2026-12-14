@@ -53,15 +53,17 @@ ChatX হলো একটি modern, secure messaging ও communication Android 
 
 > **ক্রম পরিবর্তন:** Phase 8 (E2EE) এখন Phase 4-এর পরে করা হবে। নতুন ক্রম: Phase 4 → Phase 8 → Phase 5 → Phase 6 → Phase 7 → Phase 9 → Phase 10।
 
-**Phase 4: Media Sharing (ছবি সম্পন্ন)**
-- Supabase Storage (private bucket `attachments`, migration `0005`, `0013` থেকে শুধু JPEG, সর্বোচ্চ ১০ MB)
-- video, document (PDF, Word, Excel, text), audio ও voice message: পাঠানো ও দেখা (v0.24, migration `0015`)
-- বাকি: পরীক্ষা (ভিডিও ও বড় ফাইল, ব্যাটারি/অনুমতি), thumbnail
-- ⚠️ এই ধাপে ফাইল প্রথমে **plaintext** হিসেবে সংরক্ষিত হবে। Phase 8-এ এনক্রিপশন চালু হলে নতুন ফাইল encrypt হবে; আগের ফাইলগুলো migrate বা মুছতে হবে।
+**Phase 4: Media Sharing (সম্পন্ন, encrypted)**
+- Supabase Storage (private bucket `attachments`, migration `0005`, `0013`-এ শুধু JPEG ও সীমা; `0019`-এ encrypted ফাইলের ধরন যোগ)
+- video, document (PDF, Word, Excel, text), audio ও voice message: পাঠানো ও দেখা (v0.24, migration `0015`), এখন ডিভাইসে encrypt হয়ে যায় (v0.45)
+- বাকি: ভয়েস মেসেজ শোনার পরীক্ষা, বড় ফাইল, thumbnail
+- ✅ ছবি, ভিডিও, ডকুমেন্ট, অডিও ও ভয়েস ডিভাইসে AES-256-GCM দিয়ে encrypt হয়; প্রতিটি ফাইলের আলাদা key থাকে, এবং key ও আসল ধরন Signal-encrypted মেসেজের ভেতরে যায় (v0.44–v0.45)। পুরনো plaintext ফাইল এখনো Storage-এ আছে।
 
 **Phase 8: Encryption ও Message Lifecycle**
 - End-to-End Encryption (E2EE): Signal Protocol (libsignal), device identity, key management
-- Delivery acknowledgment ও server-side payload deletion (নিচে "Encryption ও Retention নীতি" দেখুন)
+- ✅ টেক্সট, ছবি ও ফাইল encrypt; delivery-এর পর মেসেজ সার্ভার থেকে মোছা (`purge_delivered_messages`, প্রতি ১০ মিনিটে) — কাজ করছে
+- ⬜ Storage-এর encrypted ফাইল সার্ভার থেকে মোছা (Storage API, scheduled Edge Function)
+- ⬜ Key backup (recovery passphrase), safety number যাচাই, গ্রুপ/মাল্টি-ডিভাইস
 
 **Phase 5: Groups** ও **Phase 6: Channels**
 
@@ -76,6 +78,27 @@ ChatX হলো একটি modern, secure messaging ও communication Android 
 - Unit ও integration test, security test, release signing, Play Store preparation
 
 ---
+
+## v0.44 – v0.46: ছবি, ফাইল ও সার্ভার থেকে মোছা (সর্বশেষ)
+
+- **v0.44 (ছবি):** প্রতিটি ছবি ফোনে AES-256-GCM দিয়ে encrypt হয়ে Storage-এ যায়। Key ও ছবির ধরন Signal-encrypted মেসেজের ভেতরে থাকে, তাই সার্ভার ছবি বা key দেখতে পায় না। Storage-এ ফাইল দেখলে অর্থহীন bytes। **পরীক্ষিত:** ছবি পাঠানো ও অন্য ফোনে দেখা।
+- **v0.45 (ফাইল, ভিডিও, অডিও, ভয়েস):** একই পদ্ধতি। আসল ধরন ও নাম encrypted মেসেজে থাকে, Storage-এ শুধু `application/octet-stream`। ডকুমেন্ট ও ভিডিও অন্য অ্যাপে খোলে (FileProvider, read-only অনুমতি)। **পরীক্ষিত:** PDF ও ভিডিও খোলা। **বাকি:** ভয়েস শোনা।
+- **v0.46 (সার্ভার থেকে মোছা):** delivery-এর পর মেসেজ সার্ভার থেকে মুছে যায়। cron job (`chatx-purge-delivered`) প্রতি ১০ মিনিটে চলে। **পরীক্ষিত:** delivered মেসেজ মোছা। ৩০ দিনের বেশি পুরনো অব্যবহৃত মেসেজও মুছবে।
+- **Preview:** সার্ভারে মেসেজ না থাকলে চ্যাট তালিকায় ফোনের কপি দেখানো হয়।
+- **Decrypt-একবার নিয়ম:** Signal একই মেসেজ দুবার decrypt করতে দেয় না, তাই ফোনে decrypt করা লেখা local database-এ সংরক্ষিত হয় এবং সেটিই ব্যবহৃত হয়।
+
+### জানা সীমাবদ্ধতা
+
+- **ডেটা clear / reinstall:** ফোনের local history ও key চলে যায়। সার্ভারেও delivered মেসেজ আর নেই, তাই পুরনো চ্যাট ফেরে না। Key backup না আসা পর্যন্ত এটি স্বাভাবিক ফল।
+- **Delivered মেসেজ edit বা delete-for-everyone করা যায় না:** সার্ভারে সারি আর না থাকায় আপডেট ব্যর্থ হয়।
+- **Storage ফাইল থেকে যায়:** SQL দিয়ে Storage-এর ফাইল মোছা Supabase অনুমোদন করে না। তাই encrypted ফাইলের blob এখনো সার্ভারে আছে, শুধু মেসেজের সারি মোছে। Storage API দিয়ে মোছার কাজ বাকি।
+- **পুরনো plaintext মেসেজ ও ফাইল:** `0020`-এর শেষ অংশে মেসেজের সারি মোছার SQL আছে, কিন্তু পুরনো plaintext ফাইল Storage dashboard থেকে আলাদাভাবে মুছতে হবে।
+- **ডিক্রিপ্ট করা ফাইল cache-এ:** অ্যাপ বন্ধ হলে স্বয়ংক্রিয়ভাবে মোছে না। এটি পরে যোগ হবে।
+- **বড় ফাইল:** ৫০ MB পর্যন্ত একবারে memory-তে পড়া হয়।
+
+### SQL ক্রম
+1. `0019_sealed_photos.sql`
+2. `0020_server_purge.sql` (অংশ ১ ও ২)। অংশ ৩ শুধু নতুন ভার্সন দুই ফোনেই যাচাই হওয়ার পর চালান।
 
 ## Encryption ও Retention নীতি (সিদ্ধান্ত)
 
@@ -195,14 +218,14 @@ export SUPABASE_ANON_KEY="your-anon-public-key"
 
 ## পরবর্তী ধাপ
 
-1. **Phase 4 (মিডিয়া, plaintext-first):** ছবি, ভিডিও, ফাইল ও ভয়েস পাঠানো।
-2. **Phase 8 (E2EE টেক্সট ও মিডিয়া):** libsignal দিয়ে ১-টু-১ এনক্রিপশন; সার্ভারে শুধু ciphertext; প্রাপক লোকালি সংরক্ষণ করলে সার্ভারের কপি মোছা; ৩০ দিনের purge (`pg_cron`); এনক্রিপ্টেড মিডিয়ায় আগের plaintext ফাইল migrate।
+1. **Storage ফাইল মোছা (Phase 8 ধাপ গ-২):** delivery-এর পর Storage API দিয়ে encrypted ফাইল মোছা, এবং পুরনো plaintext ফাইল মোছা।
+2. **Key backup (recovery passphrase):** ডেটা clear বা নতুন ফোনে পুরনো চ্যাট ফেরানোর জন্য।
 3. **Phase 5 (গ্রুপ, Sender Keys)**, তারপর **Phase 6 (চ্যানেল)**।
 4. Push notification (FCM): এখন নতুন মেসেজ শুধু অ্যাপ খোলা থাকলে আসে, তাই "Delivered" আসলে "অ্যাপে চ্যাট খোলা হয়েছে" বোঝায়।
 5. Release signing ও minify (Phase 10)। এখন release বিল্ডে R8 বন্ধ ও signing নেই।
 6. `security-crypto` dependency বাদ দেওয়া: পুরনো ইনস্টলগুলো আপডেট হয়ে গেলে `LegacySecurePrefs` ও dependency মুছে ফেলুন।
 
-> **বর্তমান সীমাবদ্ধতা (সৎভাবে):** এখনো E2EE নেই। মেসেজ ও ছবি সার্ভারে সাধারণ (plaintext) ডেটা হিসেবে থাকে, শুধু RLS দিয়ে সুরক্ষিত। অ্যাপে বা প্রচারে "end-to-end encrypted" বলা যাবে না, Phase 8 শেষ না হওয়া পর্যন্ত।
+> **বর্তমান সীমাবদ্ধতা (সৎভাবে):** ১-টু-১ টেক্সট, ছবি, ফাইল ও ভয়েস ডিভাইসে encrypt হয়, কিন্তু Storage-এর ফাইল এখনো সার্ভারে থেকে যায় এবং key backup নেই। ডেটা clear বা নতুন ফোনে পুরনো চ্যাট ফেরে না। গ্রুপ ও কল এখনো নেই। Phase 8 সম্পূর্ণ না হওয়া পর্যন্ত পুরোপুরি "end-to-end encrypted" বলা যাবে না।
 
 > **নোট ১:** v0.8.0 থেকে history ডিভাইসে জমা হয়। সার্ভার থেকে মোছা চালু করার আগে নিশ্চিত হতে হবে যে সব অপেক্ষমাণ মেসেজ ডিভাইসে নেমে গেছে (ধাপ ২-এ ডেলিভারি-ack দিয়ে করা হবে)। এর আগে purge চালালে যেসব মেসেজ এখনো কোনো ডিভাইসে নামেনি সেগুলো হারাবে।
 >
@@ -210,7 +233,8 @@ export SUPABASE_ANON_KEY="your-anon-public-key"
 
 ## ডাটাবেস মাইগ্রেশন (Supabase SQL Editor-এ ক্রমানুসারে চালান)
 
-`supabase/migrations/` ফোল্ডারের ফাইলগুলো `0001` থেকে `0018` পর্যন্ত একে একে চালাতে হবে।
+`supabase/migrations/` ফোল্ডারের ফাইলগুলো `0001` থেকে `0020` পর্যন্ত একে একে চালাতে হবে।
+v0.44 এর জন্য `0019` (encrypted ফাইলের ধরন ও bucket), v0.46 এর জন্য `0020` (delivered মেসেজ মোছা; ফাইলের SQL মোছা সরানো হয়েছে, Storage API দিয়ে মুছতে হবে)।
 v0.20 এর জন্য `0012` (সত্যিকারের delete-for-everyone, idempotent send) এবং
 v0.21 এর জন্য `0013` (চ্যাট লিস্ট unread/preview, block/report, rate limit, last-seen সেটিং,
 Storage সীমা) এবং
