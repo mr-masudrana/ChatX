@@ -146,6 +146,8 @@ import com.chatx.app.data.chat.ALLOWED_FILE_TYPES
 import com.chatx.app.data.crypto.E2EE_PREFIX
 import java.io.File
 import androidx.core.content.FileProvider
+import androidx.compose.material.icons.filled.VolumeOff
+import androidx.compose.material.icons.filled.VolumeUp
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -186,6 +188,7 @@ fun ChatScreen(
     var menuTarget by remember { mutableStateOf<Message?>(null) }
     var editTarget by remember { mutableStateOf<Message?>(null) }
     var forwardSource by remember { mutableStateOf<Message?>(null) }
+    var menuOpen by remember { mutableStateOf(false) }
     var deleteTarget by remember { mutableStateOf<Message?>(null) }
     var headerMenuOpen by remember { mutableStateOf(false) }
     var reportConfirm by remember { mutableStateOf(false) }
@@ -466,6 +469,27 @@ fun ChatScreen(
                         onClick = {
                             headerMenuOpen = false
                             reportConfirm = true
+                        }
+                    )
+                }
+            }
+            Spacer(modifier = Modifier.weight(1f))
+            Box {
+                IconButton(onClick = { menuOpen = true }) {
+                    Icon(Icons.Filled.MoreVert, contentDescription = "More options")
+                }
+                DropdownMenu(expanded = menuOpen, onDismissRequest = { menuOpen = false }) {
+                    DropdownMenuItem(
+                        text = { Text(if (state.otherMuted) "Unmute" else "Mute") },
+                        leadingIcon = {
+                            Icon(
+                                imageVector = if (state.otherMuted) Icons.Filled.VolumeUp else Icons.Filled.VolumeOff,
+                                contentDescription = null
+                            )
+                        },
+                        onClick = {
+                            menuOpen = false
+                            viewModel.toggleMute()
                         }
                     )
                 }

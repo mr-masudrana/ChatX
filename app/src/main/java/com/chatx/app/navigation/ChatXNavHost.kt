@@ -40,6 +40,9 @@ import com.chatx.app.ui.screens.settings.SettingsScreen
 import com.chatx.app.ui.screens.userprofile.UserProfileScreen
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.chatx.app.data.crypto.DeviceKeysViewModel
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import com.chatx.app.push.PushRouter
 
 private const val SCREEN_MILLIS = 300
 private const val TAB_MILLIS = 200
@@ -53,6 +56,13 @@ fun ChatXNavHost() {
     // Creates and publishes this device's encryption keys once the user is signed in
     hiltViewModel<DeviceKeysViewModel>()
     val navController = rememberNavController()
+    val pendingChat by PushRouter.pending.collectAsState()
+    LaunchedEffect(pendingChat) {
+        pendingChat?.let { (userId, name) ->
+            navController.navigate("chat/$userId/${Uri.encode(name)}") { launchSingleTop = true }
+            PushRouter.clear()
+        }
+    }
     val navBackStackEntry by navController.currentBackStackEntryAsState()
     val currentDestination = navBackStackEntry?.destination
     // Hide the bottom tabs inside a chat and on a person's profile page

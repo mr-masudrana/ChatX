@@ -32,6 +32,7 @@ import java.util.UUID
 import javax.inject.Inject
 import com.chatx.app.data.crypto.E2eeSessionManager
 import com.chatx.app.data.media.VoiceRecorder
+import com.chatx.app.push.ActiveChat
 
 const val MAX_MESSAGE_LENGTH = 4000
 
@@ -77,6 +78,7 @@ data class ChatUiState(
     val otherReadUpTo: String? = null,
     val forwardTargets: List<ConversationSummary> = emptyList(),
     val otherLastSeen: String? = null,
+    val otherMuted: Boolean = false,
     val isUploading: Boolean = false,
     val isRecording: Boolean = false,
     val imageUrls: Map<String, String> = emptyMap(),
@@ -143,6 +145,8 @@ class ChatViewModel @Inject constructor(
                 val conversationId = knownConversationId
                     ?: repository.getOrCreateConversation(otherUserId)
                 setState { it.copy(conversationId = conversationId) }
+                if (visible) ActiveChat.conversationId = conversationId
+                refreshMuted()
                 // Start the encrypted session in the background; messages do not wait for it
                 viewModelScope.launch {
                     try {
@@ -378,6 +382,7 @@ class ChatViewModel @Inject constructor(
     /** Called by the screen when it is shown (true) or hidden (false). */
     fun setVisible(isVisible: Boolean) {
         visible = isVisible
+        ActiveChat.conversationId = if (isVisible) uiState.value.conversationId else null
         updateHeartbeat(isVisible)
         if (isVisible) viewModelScope.launch { refreshPresence() }
         val conversationId = uiState.value.conversationId ?: return
@@ -788,6 +793,35 @@ class ChatViewModel @Inject constructor(
         urlLastRetry[path] = now
         urlExpiresAt.remove(path)
         signImageUrl(path)
+    }
+
+    private fun refreshMuted() {
+        viewModelScope.launch {
+            try {
+                val muted = repository.isMuted(otherUserId)
+                setState { it.copy(otherMuted = muted) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                // Keep the setting already shown
+            }
+        }
+    }
+
+    /** Mutes or unmutes this person's notifications. */
+    fun toggleMute() {
+        val target = !uiState.value.otherMuted
+        viewModelScope.launch {
+            try {
+                repository.setMuted(otherUserId, target)
+                setState { it.copy(otherMuted = target) }
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                val error = userMessage(e, "Could not change the mute setting.")
+                setState { it.copy(errorMessage = error) }
+            }
+        }
     }
 
     fun loadOlder() {

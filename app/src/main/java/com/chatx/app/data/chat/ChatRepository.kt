@@ -636,6 +636,41 @@ class ChatRepository @Inject constructor(
         client.postgrest.rpc("touch_last_seen", buildJsonObject { })
     }
 
+    @Serializable
+    private data class MutedRow(
+        @SerialName("user_id") val userId: String,
+        @SerialName("muted_user_id") val mutedUserId: String
+    )
+
+    /** True if you have muted this person. */
+    suspend fun isMuted(otherUserId: String): Boolean {
+        val me = currentUserId()
+        return client.from("muted_users")
+            .select {
+                filter {
+                    eq("user_id", me)
+                    eq("muted_user_id", otherUserId)
+                }
+            }
+            .decodeList<MutedRow>()
+            .isNotEmpty()
+    }
+
+    /** Mutes or unmutes a person for you only. */
+    suspend fun setMuted(otherUserId: String, muted: Boolean) {
+        val me = currentUserId()
+        if (muted) {
+            client.from("muted_users").upsert(MutedRow(userId = me, mutedUserId = otherUserId))
+        } else {
+            client.from("muted_users").delete {
+                filter {
+                    eq("user_id", me)
+                    eq("muted_user_id", otherUserId)
+                }
+            }
+        }
+    }
+
     /** Both members' delivery and read cursors for the conversation. RLS limits them to members. */
     suspend fun loadReadStates(conversationId: String): List<ReadState> =
         client.from("conversation_read_state")
